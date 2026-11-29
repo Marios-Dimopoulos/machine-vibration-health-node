@@ -6,8 +6,9 @@
 &spi1 {
 	/*
 	 * Chip select as a plain GPIO on PD2 (CN12 pin 24), driven by Zephyr's SPI code, instead of
-	 * the SPI block's hardware NSS: the ADXL345 needs CS low for the whole transfer. So NSS is
-	 * left out of the pin list, which keeps only SCK (PD11), MISO (PD1), MOSI (PI5).
+	 * the SPI block's hardware NSS: Zephyr keeps it low for the whole transfer, which the
+	 * ADXL345 needs for a multi-byte read. So NSS is left out of the pin list, which keeps only
+	 * SCK (PD11), MISO (PD1), MOSI (PI5).
 	 */
 	pinctrl-0 = <&spi1_sck_pd11 &spi1_miso_pd1 &spi1_mosi_pi5>;
 	cs-gpios = <&gpiod 2 GPIO_ACTIVE_LOW>;
@@ -18,11 +19,5 @@
 		reg = <0>;
 		/* Max 5 MHz (ADXL345 Rev. G, p. 14); 1 MHz is slow and safe on jumper wires. */
 		spi-max-frequency = <1000000>;
-		/*
-		 * Its two interrupt outputs: INT1 on PD13 (CN12 pin 22), INT2 on PC7 (CN12 pin 26).
-		 * Active high by default (ADXL345 Rev. G, p. 19).
-		 */
-		int1-gpios = <&gpiod 13 GPIO_ACTIVE_HIGH>;
-		int2-gpios = <&gpioc 7 GPIO_ACTIVE_HIGH>;
 	};
 };
