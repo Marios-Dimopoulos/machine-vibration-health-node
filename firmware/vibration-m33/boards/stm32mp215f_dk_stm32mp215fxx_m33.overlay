@@ -19,5 +19,7 @@
 		reg = <0>;
 		/* Max 5 MHz (ADXL345 Rev. G, p. 14); 1 MHz is slow and safe on jumper wires. */
 		spi-max-frequency = <1000000>;
+		/* INT1 on PD13 (CN12 pin 22). Active high by default (ADXL345 Rev. G, p. 19). */
+		int1-gpios = <&gpiod 13 GPIO_ACTIVE_HIGH>;
 	};
 };

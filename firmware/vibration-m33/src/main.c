@@ -18,10 +18,26 @@ static const struct spi_dt_spec accel = SPI_DT_SPEC_GET(DT_NODELABEL(accel),
 		SPI_OP_MODE_CONTROLLER | SPI_WORD_SET(8) | SPI_TRANSFER_MSB |
 		SPI_MODE_CPOL | SPI_MODE_CPHA);
 
-/* ADXL345 registers and values (ADXL345 Rev. G, p. 14 and p. 24). */
+/* The ADXL345's INT1 pin, from the "int1-gpios" property of my accel node: PD13. */
+static const struct gpio_dt_spec int1 = GPIO_DT_SPEC_GET(DT_NODELABEL(accel), int1_gpios);
+
+/* ADXL345 registers and values (ADXL345 Rev. G: SPI p. 14, rates Table 7 p. 13, registers p. 24-26). */
 #define ADXL345_REG_DEVID	0x00
+#define ADXL345_REG_BW_RATE	0x2C
+#define ADXL345_REG_POWER_CTL	0x2D
+#define ADXL345_REG_INT_ENABLE	0x2E
+#define ADXL345_REG_INT_MAP	0x2F
+#define ADXL345_REG_DATAX0	0x32	/* first of the 6 data registers, 0x32 to 0x37 */
 #define ADXL345_DEVID		0xE5	/* fixed device ID */
+#define ADXL345_RATE_100HZ	0x0A	/* BW_RATE rate code 1010: 100 Hz output data rate */
+#define ADXL345_MEASURE		0x08	/* POWER_CTL bit 3: 1 = measure, 0 = standby */
+#define ADXL345_DATA_READY	0x80	/* bit 7 in INT_ENABLE and INT_MAP */
 #define ADXL345_READ		0x80	/* bit 7 of the first byte: 1 = read, 0 = write */
+#define ADXL345_MULTI		0x40	/* bit 6 of the first byte: 1 = several registers in a row */
+
+/* Given by the INT1 interrupt, taken by main: "a new sample is ready". Starts at 0, max 1. */
+static K_SEM_DEFINE(data_ready, 0, 1);
+static struct gpio_callback int1_cb;
 
 /* Read one register: byte 1 = read bit + address, byte 2 = anything; the answer comes in byte 2. */
 static int adxl345_read_reg(uint8_t reg, uint8_t *value)
@@ -42,9 +58,113 @@ static int adxl345_read_reg(uint8_t reg, uint8_t *value)
 	return err;
 }
 
+/* Write one register: byte 1 = address (bit 7 = 0: write), byte 2 = the value. Nothing comes back. */
+static int adxl345_write_reg(uint8_t reg, uint8_t value)
+{
+	uint8_t tx[2] = { reg, value };
+
+	const struct spi_buf tx_buf = { .buf = tx, .len = sizeof(tx) };
+	const struct spi_buf_set tx_set = { .buffers = &tx_buf, .count = 1 };
+
+	/* CS low, 2 bytes out, CS high. */
+	return spi_write_dt(&accel, &tx_set);
+}
+
+/*
+ * Read the 6 data registers (X, Y, Z, 2 bytes each) in one transfer: byte 1 = read + multi +
+ * 0x32, then 6 more bytes for the answers. Reading them clears DATA_READY, so INT1 goes low again
+ * (p. 19). The values are not used yet.
+ */
+static int adxl345_read_data(uint8_t data[6])
+{
+	uint8_t tx[7] = { ADXL345_READ | ADXL345_MULTI | ADXL345_REG_DATAX0 };
+	uint8_t rx[7];
+
+	const struct spi_buf tx_buf = { .buf = tx, .len = sizeof(tx) };
+	const struct spi_buf rx_buf = { .buf = rx, .len = sizeof(rx) };
+	const struct spi_buf_set tx_set = { .buffers = &tx_buf, .count = 1 };
+	const struct spi_buf_set rx_set = { .buffers = &rx_buf, .count = 1 };
+
+	int err = spi_transceive_dt(&accel, &tx_set, &rx_set);
+
+	for (int i = 0; i < 6; i++) {
+		data[i] = rx[i + 1];
+	}
+	return err;
+}
+
+/*
+ * Start measuring at 100 Hz. The sensor powers up in standby (p. 26). Standby first, so the
+ * settings change while it is stopped, even if it still runs from an earlier start of the M33.
+ * Then read both registers back, to prove that the writes arrived.
+ */
+static bool adxl345_start(void)
+{
+	uint8_t rate = 0;
+	uint8_t power = 0;
+
+	if (adxl345_write_reg(ADXL345_REG_POWER_CTL, 0x00) != 0 ||
+	    adxl345_write_reg(ADXL345_REG_BW_RATE, ADXL345_RATE_100HZ) != 0 ||
+	    adxl345_write_reg(ADXL345_REG_POWER_CTL, ADXL345_MEASURE) != 0) {
+		printk("SPI: write failed\n");
+		return false;
+	}
+
+	if (adxl345_read_reg(ADXL345_REG_BW_RATE, &rate) != 0 ||
+	    adxl345_read_reg(ADXL345_REG_POWER_CTL, &power) != 0) {
+		printk("SPI: read-back failed\n");
+		return false;
+	}
+
+	printk("BW_RATE = 0x%02X, POWER_CTL = 0x%02X\n", rate, power);
+	return (rate == ADXL345_RATE_100HZ) && (power == ADXL345_MEASURE);
+}
+
+/* Runs inside the interrupt, so it only signals; the work happens in main. */
+static void int1_handler(const struct device *port, struct gpio_callback *cb, uint32_t pins)
+{
+	k_sem_give(&data_ready);
+}
+
+/*
+ * PD13 as an input, with an interrupt on its rising edge (low to high = new sample ready).
+ * Then route DATA_READY to INT1 and enable it, in that order (p. 26: configure interrupts before
+ * enabling their outputs).
+ */
+static bool int1_start(void)
+{
+	if (!gpio_is_ready_dt(&int1)) {
+		printk("INT1: GPIO port not ready\n");
+		return false;
+	}
+
+	if (gpio_pin_configure_dt(&int1, GPIO_INPUT) != 0) {
+		printk("INT1: configure failed\n");
+		return false;
+	}
+
+	/* "For pin 13, call int1_handler", handed to GPIOD's driver. */
+	gpio_init_callback(&int1_cb, int1_handler, BIT(int1.pin));
+	if (gpio_add_callback_dt(&int1, &int1_cb) != 0 ||
+	    gpio_pin_interrupt_configure_dt(&int1, GPIO_INT_EDGE_TO_ACTIVE) != 0) {
+		printk("INT1: interrupt setup failed\n");
+		return false;
+	}
+
+	/* INT_MAP bit 7 = 0: DATA_READY to INT1. Then INT_ENABLE bit 7 = 1: drive the pin. */
+	if (adxl345_write_reg(ADXL345_REG_INT_MAP, 0x00) != 0 ||
+	    adxl345_write_reg(ADXL345_REG_INT_ENABLE, ADXL345_DATA_READY) != 0) {
+		printk("INT1: sensor setup failed\n");
+		return false;
+	}
+
+	return true;
+}
+
 int main(void)
 {
 	uint8_t devid = 0;
+	uint8_t data[6];
 	bool ok = true;
 
 	/* Goes to the console: UART4, header CN1 (set by the board files). */
@@ -74,17 +194,45 @@ int main(void)
 		ok = (devid == ADXL345_DEVID);
 	}
 
+	/* Only if the ID is right: start measuring, then the interrupt. */
+	if (ok) {
+		ok = adxl345_start();
+	}
+	if (ok) {
+		ok = int1_start();
+	}
+
 	/* Something is wrong: LD3 steady on. */
 	if (!ok) {
 		gpio_pin_set_dt(&led, 1);
 		return 0;
 	}
 
-	/* All good: LD3 blinks. */
+	/* All good: count the interrupts, print the count and toggle LD3 once a second. */
+	int count = 0;
+	int64_t next_report = k_uptime_get() + 1000;
+
 	while (1) {
-		gpio_pin_toggle_dt(&led);
-		/* The thread sleeps; the CPU is free for others in the meantime. */
-		k_msleep(500);
+		/*
+		 * Sleep until int1_handler gives the semaphore. The 100 ms timeout is a safety net: if
+		 * an interrupt is ever missed, INT1 stays high and no new edge comes, but reading the
+		 * data below still clears it.
+		 */
+		if (k_sem_take(&data_ready, K_MSEC(100)) == 0) {
+			count++;
+		}
+
+		/* Must happen after every sample: clears DATA_READY, so INT1 can rise again. */
+		if (adxl345_read_data(data) != 0) {
+			printk("SPI: data read failed\n");
+		}
+
+		if (k_uptime_get() >= next_report) {
+			printk("interrupts in the last second: %d\n", count);
+			gpio_pin_toggle_dt(&led);
+			count = 0;
+			next_report += 1000;
+		}
 	}
 
 	return 0;
