@@ -34,6 +34,11 @@ static const struct gpio_dt_spec int1 = GPIO_DT_SPEC_GET(DT_NODELABEL(accel), in
 #define ADXL345_DATA_READY	0x80	/* bit 7 in INT_ENABLE and INT_MAP */
 #define ADXL345_READ		0x80	/* bit 7 of the first byte: 1 = read, 0 = write */
 #define ADXL345_MULTI		0x40	/* bit 6 of the first byte: 1 = several registers in a row */
+/* Default DATA_FORMAT (0x00, p. 24): +-2 g, 10-bit, 256 counts per g typical (p. 3). */
+#define ADXL345_COUNTS_PER_G	256
+
+/* How often main prints X, Y, Z, in ms. */
+#define REPORT_MS		200
 
 /* Given by the INT1 interrupt, taken by main: "a new sample is ready". Starts at 0, max 1. */
 static K_SEM_DEFINE(data_ready, 0, 1);
@@ -73,7 +78,7 @@ static int adxl345_write_reg(uint8_t reg, uint8_t value)
 /*
  * Read the 6 data registers (X, Y, Z, 2 bytes each) in one transfer: byte 1 = read + multi +
  * 0x32, then 6 more bytes for the answers. Reading them clears DATA_READY, so INT1 goes low again
- * (p. 19). The values are not used yet.
+ * (p. 19).
  */
 static int adxl345_read_data(uint8_t data[6])
 {
@@ -91,6 +96,17 @@ static int adxl345_read_data(uint8_t data[6])
 		data[i] = rx[i + 1];
 	}
 	return err;
+}
+
+/*
+ * One axis, from its two bytes to milli-g. The value is two's complement, low byte first (p. 27):
+ * the int16_t cast makes the top bit count as negative, so 0xFF63 is -157, not 65379.
+ */
+static int adxl345_to_mg(uint8_t low, uint8_t high)
+{
+	int16_t counts = (int16_t)((high << 8) | low);
+
+	return counts * 1000 / ADXL345_COUNTS_PER_G;
 }
 
 /*
@@ -208,19 +224,16 @@ int main(void)
 		return 0;
 	}
 
-	/* All good: count the interrupts, print the count and toggle LD3 once a second. */
-	int count = 0;
-	int64_t next_report = k_uptime_get() + 1000;
+	/* All good: read every sample, print X, Y, Z and toggle LD3 every REPORT_MS. */
+	int64_t next_report = k_uptime_get() + REPORT_MS;
 
 	while (1) {
 		/*
 		 * Sleep until int1_handler gives the semaphore. The 100 ms timeout is a safety net: if
 		 * an interrupt is ever missed, INT1 stays high and no new edge comes, but reading the
-		 * data below still clears it.
+		 * data below still clears it. Either way the data is read, so the result is not needed.
 		 */
-		if (k_sem_take(&data_ready, K_MSEC(100)) == 0) {
-			count++;
-		}
+		(void)k_sem_take(&data_ready, K_MSEC(100));
 
 		/* Must happen after every sample: clears DATA_READY, so INT1 can rise again. */
 		if (adxl345_read_data(data) != 0) {
@@ -228,10 +241,13 @@ int main(void)
 		}
 
 		if (k_uptime_get() >= next_report) {
-			printk("interrupts in the last second: %d\n", count);
+			/* data = X0 X1 Y0 Y1 Z0 Z1 */
+			printk("X = %5d mg   Y = %5d mg   Z = %5d mg\n",
+			       adxl345_to_mg(data[0], data[1]),
+			       adxl345_to_mg(data[2], data[3]),
+			       adxl345_to_mg(data[4], data[5]));
 			gpio_pin_toggle_dt(&led);
-			count = 0;
-			next_report += 1000;
+			next_report += REPORT_MS;
 		}
 	}
 
