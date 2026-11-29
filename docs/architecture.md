@@ -401,6 +401,17 @@ Observed on the physical board and in ST documentation:
     the M33's uptime clock, not 100. Not known whether the sensor's clock is fast or the M33's is
     slow (the M33's clock source is not checked). The FFT's frequency axis needs the real rate: to
     measure precisely (logic analyzer, phase-3 proofs) before the FFT step.
+11. Sampling path at 3200 Hz: how the samples reach RAM is not decided yet (to decide in an ADR).
+    3200 Hz is the rate the fan needs (ADR-0004); the app runs at 100 Hz only while it is built step
+    by step, with one DATA_READY interrupt and one 7-byte read per sample. The options at 3200 Hz:
+    - One interrupt per sample: 3200 interrupts and 3200 reads by the CPU per second.
+    - The ADXL345's 32-sample FIFO with a watermark interrupt (ADXL345 Rev. G, p. 21): for example
+      every 16 samples, 200 interrupts per second, each followed by a burst of 16 reads.
+    - The FIFO plus DMA: the DMA moves each burst, the CPU only starts it and runs the FFT (needs
+      item 7 first).
+    Limits for the burst: each FIFO sample is still its own 7-byte read, with CS high between reads
+    above 1.6 MHz SPI, and the FIFO holds only 10 ms at 3200 Hz (32 samples), so a burst must be read
+    before it overflows (p. 21). To measure the M33's load for each option before deciding.
 
 ## Decisions
 
