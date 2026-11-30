@@ -4,7 +4,10 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-/* Default DATA_FORMAT (0x00, ADXL345 Rev. G p. 23): +-2 g, 10-bit, 256 counts per g typical (p. 3). */
+/*
+ * With DATA_FORMAT = 0x00 (set in adxl345.c): +-2 g, 10-bit, 256 counts per g typical
+ * (ADXL345 Rev. G, p. 3).
+ */
 #define ADXL345_COUNTS_PER_G	256
 
 /* Check the SPI bus and the chip's ID, then start measuring at 100 Hz. false if any step fails. */

@@ -19,10 +19,18 @@ static const struct spi_dt_spec accel = SPI_DT_SPEC_GET(DT_NODELABEL(accel),
 #define ADXL345_REG_POWER_CTL	0x2D
 #define ADXL345_REG_INT_ENABLE	0x2E
 #define ADXL345_REG_INT_MAP	0x2F
+#define ADXL345_REG_DATA_FORMAT	0x31
 #define ADXL345_REG_DATAX0	0x32	/* first of the 6 data registers, 0x32 to 0x37 */
 #define ADXL345_DEVID		0xE5	/* fixed device ID */
 #define ADXL345_RATE_100HZ	0x0A	/* BW_RATE rate code 1010: 100 Hz output data rate */
 #define ADXL345_MEASURE		0x08	/* POWER_CTL bit 3: 1 = measure, 0 = standby */
+/*
+ * DATA_FORMAT (p. 27), every bit 0: self-test off, 4-wire SPI (bit 6; 1 would make SDO unused),
+ * interrupts active high (bit 5; matches GPIO_ACTIVE_HIGH in my overlay), 10-bit (FULL_RES, bit 3),
+ * right-justified with sign extension (bit 2), +-2 g (bits 1:0 = 00). The same as the reset value,
+ * but written, so it never depends on what an earlier run left in the sensor.
+ */
+#define ADXL345_FORMAT_2G_10BIT	0x00
 #define ADXL345_DATA_READY	0x80	/* bit 7 in INT_ENABLE and INT_MAP */
 #define ADXL345_READ		0x80	/* bit 7 of the first byte: 1 = read, 0 = write */
 #define ADXL345_MULTI		0x40	/* bit 6 of the first byte: 1 = several registers in a row */
@@ -68,30 +76,34 @@ static int16_t to_counts(uint8_t low, uint8_t high)
 }
 
 /*
- * Start measuring at 100 Hz. The sensor powers up in standby (p. 26). Standby first, so the
+ * Start measuring at 100 Hz, +-2 g. The sensor powers up in standby (p. 26). Standby first, so the
  * settings change while it is stopped, even if it still runs from an earlier start of the M33.
- * Then read both registers back, to prove that the writes arrived.
+ * Then read the registers back, to prove that the writes arrived.
  */
 static bool start_measuring(void)
 {
+	uint8_t format = 0;
 	uint8_t rate = 0;
 	uint8_t power = 0;
 
 	if (write_reg(ADXL345_REG_POWER_CTL, 0x00) != 0 ||
+	    write_reg(ADXL345_REG_DATA_FORMAT, ADXL345_FORMAT_2G_10BIT) != 0 ||
 	    write_reg(ADXL345_REG_BW_RATE, ADXL345_RATE_100HZ) != 0 ||
 	    write_reg(ADXL345_REG_POWER_CTL, ADXL345_MEASURE) != 0) {
 		printk("SPI: write failed\n");
 		return false;
 	}
 
-	if (read_reg(ADXL345_REG_BW_RATE, &rate) != 0 ||
+	if (read_reg(ADXL345_REG_DATA_FORMAT, &format) != 0 ||
+	    read_reg(ADXL345_REG_BW_RATE, &rate) != 0 ||
 	    read_reg(ADXL345_REG_POWER_CTL, &power) != 0) {
 		printk("SPI: read-back failed\n");
 		return false;
 	}
 
-	printk("BW_RATE = 0x%02X, POWER_CTL = 0x%02X\n", rate, power);
-	return (rate == ADXL345_RATE_100HZ) && (power == ADXL345_MEASURE);
+	printk("DATA_FORMAT = 0x%02X, BW_RATE = 0x%02X, POWER_CTL = 0x%02X\n", format, rate, power);
+	return (format == ADXL345_FORMAT_2G_10BIT) && (rate == ADXL345_RATE_100HZ) &&
+	       (power == ADXL345_MEASURE);
 }
 
 bool adxl345_init(void)
