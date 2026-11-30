@@ -1,0 +1,156 @@
+#include <zephyr/kernel.h>
+#include <zephyr/drivers/spi.h>
+
+#include "adxl345.h"
+
+/*
+ * The ADXL345, from my overlay: node "accel" under spi1. Filled in at build time:
+ * bus = SPI1's device, chip select = PD2, 1 MHz. The settings below are not in the device tree:
+ * the M33 drives the clock, 8-bit words, MSB first, SPI mode 3 (CPOL = 1, CPHA = 1,
+ * ADXL345 Rev. G, p. 14).
+ */
+static const struct spi_dt_spec accel = SPI_DT_SPEC_GET(DT_NODELABEL(accel),
+		SPI_OP_MODE_CONTROLLER | SPI_WORD_SET(8) | SPI_TRANSFER_MSB |
+		SPI_MODE_CPOL | SPI_MODE_CPHA);
+
+/* ADXL345 registers and values (ADXL345 Rev. G: SPI p. 14, rates Table 7 p. 13, registers p. 24-26). */
+#define ADXL345_REG_DEVID	0x00
+#define ADXL345_REG_BW_RATE	0x2C
+#define ADXL345_REG_POWER_CTL	0x2D
+#define ADXL345_REG_INT_ENABLE	0x2E
+#define ADXL345_REG_INT_MAP	0x2F
+#define ADXL345_REG_DATAX0	0x32	/* first of the 6 data registers, 0x32 to 0x37 */
+#define ADXL345_DEVID		0xE5	/* fixed device ID */
+#define ADXL345_RATE_100HZ	0x0A	/* BW_RATE rate code 1010: 100 Hz output data rate */
+#define ADXL345_MEASURE		0x08	/* POWER_CTL bit 3: 1 = measure, 0 = standby */
+#define ADXL345_DATA_READY	0x80	/* bit 7 in INT_ENABLE and INT_MAP */
+#define ADXL345_READ		0x80	/* bit 7 of the first byte: 1 = read, 0 = write */
+#define ADXL345_MULTI		0x40	/* bit 6 of the first byte: 1 = several registers in a row */
+
+/* Read one register: byte 1 = read bit + address, byte 2 = anything; the answer comes in byte 2. */
+static int read_reg(uint8_t reg, uint8_t *value)
+{
+	uint8_t tx[2] = { ADXL345_READ | reg, 0x00 };
+	uint8_t rx[2];
+
+	/* The SPI API takes a list of buffers; here each list holds one buffer of 2 bytes. */
+	const struct spi_buf tx_buf = { .buf = tx, .len = sizeof(tx) };
+	const struct spi_buf rx_buf = { .buf = rx, .len = sizeof(rx) };
+	const struct spi_buf_set tx_set = { .buffers = &tx_buf, .count = 1 };
+	const struct spi_buf_set rx_set = { .buffers = &rx_buf, .count = 1 };
+
+	/* CS low, 2 bytes out and 2 bytes in at the same time, CS high. */
+	int err = spi_transceive_dt(&accel, &tx_set, &rx_set);
+
+	*value = rx[1];
+	return err;
+}
+
+/* Write one register: byte 1 = address (bit 7 = 0: write), byte 2 = the value. Nothing comes back. */
+static int write_reg(uint8_t reg, uint8_t value)
+{
+	uint8_t tx[2] = { reg, value };
+
+	const struct spi_buf tx_buf = { .buf = tx, .len = sizeof(tx) };
+	const struct spi_buf_set tx_set = { .buffers = &tx_buf, .count = 1 };
+
+	/* CS low, 2 bytes out, CS high. */
+	return spi_write_dt(&accel, &tx_set);
+}
+
+/*
+ * One axis, from its two bytes to counts. The value is two's complement, low byte first (p. 27):
+ * the int16_t cast makes the top bit count as negative, so 0xFF63 is -157, not 65379.
+ */
+static int16_t to_counts(uint8_t low, uint8_t high)
+{
+	return (int16_t)((high << 8) | low);
+}
+
+/*
+ * Start measuring at 100 Hz. The sensor powers up in standby (p. 26). Standby first, so the
+ * settings change while it is stopped, even if it still runs from an earlier start of the M33.
+ * Then read both registers back, to prove that the writes arrived.
+ */
+static bool start_measuring(void)
+{
+	uint8_t rate = 0;
+	uint8_t power = 0;
+
+	if (write_reg(ADXL345_REG_POWER_CTL, 0x00) != 0 ||
+	    write_reg(ADXL345_REG_BW_RATE, ADXL345_RATE_100HZ) != 0 ||
+	    write_reg(ADXL345_REG_POWER_CTL, ADXL345_MEASURE) != 0) {
+		printk("SPI: write failed\n");
+		return false;
+	}
+
+	if (read_reg(ADXL345_REG_BW_RATE, &rate) != 0 ||
+	    read_reg(ADXL345_REG_POWER_CTL, &power) != 0) {
+		printk("SPI: read-back failed\n");
+		return false;
+	}
+
+	printk("BW_RATE = 0x%02X, POWER_CTL = 0x%02X\n", rate, power);
+	return (rate == ADXL345_RATE_100HZ) && (power == ADXL345_MEASURE);
+}
+
+bool adxl345_init(void)
+{
+	uint8_t devid = 0;
+
+	/* The SPI1 driver's init ran at boot; check that it succeeded. */
+	if (!spi_is_ready_dt(&accel)) {
+		printk("SPI: not ready\n");
+		return false;
+	}
+
+	/* The only real proof that a sensor is there: a transfer "succeeds" even with no wires. */
+	if (read_reg(ADXL345_REG_DEVID, &devid) != 0) {
+		printk("SPI: transfer failed\n");
+		return false;
+	}
+	printk("DEVID = 0x%02X (expected 0x%02X)\n", devid, ADXL345_DEVID);
+	if (devid != ADXL345_DEVID) {
+		return false;
+	}
+
+	return start_measuring();
+}
+
+bool adxl345_enable_data_ready(void)
+{
+	/*
+	 * INT_MAP bit 7 = 0: DATA_READY to INT1. Then INT_ENABLE bit 7 = 1: drive the pin. In that
+	 * order (p. 26: configure interrupts before enabling their outputs).
+	 */
+	if (write_reg(ADXL345_REG_INT_MAP, 0x00) != 0 ||
+	    write_reg(ADXL345_REG_INT_ENABLE, ADXL345_DATA_READY) != 0) {
+		printk("INT1: sensor setup failed\n");
+		return false;
+	}
+	return true;
+}
+
+int adxl345_read_xyz(int16_t *x, int16_t *y, int16_t *z)
+{
+	/*
+	 * The 6 data registers (X, Y, Z, 2 bytes each) in one transfer: byte 1 = read + multi + 0x32,
+	 * then 6 more bytes for the answers. One transfer, so all three axes come from the same
+	 * sample (p. 27).
+	 */
+	uint8_t tx[7] = { ADXL345_READ | ADXL345_MULTI | ADXL345_REG_DATAX0 };
+	uint8_t rx[7];
+
+	const struct spi_buf tx_buf = { .buf = tx, .len = sizeof(tx) };
+	const struct spi_buf rx_buf = { .buf = rx, .len = sizeof(rx) };
+	const struct spi_buf_set tx_set = { .buffers = &tx_buf, .count = 1 };
+	const struct spi_buf_set rx_set = { .buffers = &rx_buf, .count = 1 };
+
+	int err = spi_transceive_dt(&accel, &tx_set, &rx_set);
+
+	/* rx = junk, X0, X1, Y0, Y1, Z0, Z1. Reading them clears DATA_READY (p. 19). */
+	*x = to_counts(rx[1], rx[2]);
+	*y = to_counts(rx[3], rx[4]);
+	*z = to_counts(rx[5], rx[6]);
+	return err;
+}
