@@ -5,8 +5,8 @@
 #include "status_led.h"
 
 /*
- * Start-up only: check each part in order, then become the sampler. The processing thread
- * (processing.c) starts by itself at boot and waits for full buffers.
+ * Start-up only: check each part in order, then become the sampler. The FFT thread
+ * (fft.c) starts by itself at boot and waits for full buffers.
  */
 int main(void)
 {

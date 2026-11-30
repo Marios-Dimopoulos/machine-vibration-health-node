@@ -1,0 +1,134 @@
+#include <math.h>
+#include <zephyr/kernel.h>
+#include <arm_math.h>
+
+#include "adxl345.h"
+#include "sampler.h"
+#include "status_led.h"
+
+/* Zephyr: a smaller number is a higher priority. main (the sampler) runs at 0. */
+#define FFT_PRIORITY	5
+#define FFT_STACK_SIZE	2048
+
+/*
+ * A real FFT of N samples gives bins 0 to N/2: 0 = the mean, N/2 = exactly fs/2. CMSIS-DSP packs
+ * those two into its first complex number, so N/2 numbers come out for N/2 + 1 bins.
+ */
+#define N_BINS		(N_SAMPLES / 2)
+
+/* The FFT's work arrays: static, so they are not on the thread's 2 KB stack. */
+static arm_rfft_fast_instance_f32 fft;
+static float hann[N_SAMPLES];
+static float fft_in[N_SAMPLES];
+static float fft_out[N_SAMPLES];
+static float magnitude[N_BINS];
+
+/* The strongest frequency of one axis, as whole numbers, since printk cannot print floats. */
+struct peak {
+	int freq_x10;	/* in tenths of a Hz */
+	int amp_mg;	/* amplitude of that frequency, in milli-g */
+};
+
+/*
+ * Once, at the start: the FFT's tables for N_SAMPLES, and the Hann weights, 0 at both ends and 1 in
+ * the middle, so the two ends of a buffer meet without a jump.
+ */
+static void fft_setup(void)
+{
+	arm_rfft_fast_init_f32(&fft, N_SAMPLES);
+
+	for (int i = 0; i < N_SAMPLES; i++) {
+		hann[i] = 0.5f * (1.0f - cosf(2.0f * PI * i / N_SAMPLES));
+	}
+}
+
+/* One axis of a buffer, from counts to its strongest frequency. fs is the buffer's measured rate. */
+static struct peak find_peak(const int16_t *axis, float fs)
+{
+	struct peak p;
+	float mean = 0.0f;
+
+	/* The mean is gravity (and the sensor's offset): removed, or bin 0 would drown the rest. */
+	for (int i = 0; i < N_SAMPLES; i++) {
+		mean += axis[i];
+	}
+	mean /= N_SAMPLES;
+
+	/* Counts to floats (same values, room for decimals), mean removed, Hann window applied. */
+	for (int i = 0; i < N_SAMPLES; i++) {
+		fft_in[i] = ((float)axis[i] - mean) * hann[i];
+	}
+
+	/* The FFT (0 = forward). It uses fft_in as scratch space, so fft_in is garbage afterwards. */
+	arm_rfft_fast_f32(&fft, fft_in, fft_out, 0);
+
+	/* The size of each bin, sqrt(re^2 + im^2). magnitude[0] mixes bins 0 and N/2: skipped. */
+	arm_cmplx_mag_f32(fft_out, magnitude, N_BINS);
+
+	/* The strongest of bins 1 to N/2 - 1. */
+	float max;
+	uint32_t index;
+
+	arm_max_f32(&magnitude[1], N_BINS - 1, &max, &index);
+	int bin = index + 1;
+
+	/*
+	 * Bin size to amplitude: x 2 / N (the FFT's own scale, one side only), x 2 again (the Hann
+	 * window halves the signal on average), then counts to mg. Exact when the frequency sits on a
+	 * bin; up to about 15 % low when it falls halfway between two bins.
+	 */
+	float amp_counts = max * 4.0f / N_SAMPLES;
+
+	/* Bin k is the frequency k x fs / N. */
+	p.freq_x10 = (int)(bin * fs / N_SAMPLES * 10.0f + 0.5f);
+	p.amp_mg = (int)(amp_counts * 1000.0f / ADXL345_COUNTS_PER_G + 0.5f);
+	return p;
+}
+
+/*
+ * The FFT thread: sleeps until a buffer is full, finds the strongest frequency of each
+ * axis, gives the buffer back. It must give each buffer back before the sampler fills the other
+ * one, or samples are lost (counted as overruns).
+ */
+static void fft_thread(void *p1, void *p2, void *p3)
+{
+	struct sample_buffer *buf;
+
+	fft_setup();
+
+	while (1) {
+		k_msgq_get(&full_q, &buf, K_FOREVER);
+
+		/* The real rate of this buffer: N_SAMPLES samples span N_SAMPLES - 1 intervals. */
+		int ms = (int)(buf->end_ms - buf->start_ms);
+
+		if (ms <= 0) {
+			k_msgq_put(&free_q, &buf, K_NO_WAIT);
+			continue;
+		}
+		float fs = (N_SAMPLES - 1) * 1000.0f / ms;
+
+		/* Time the three FFTs with the CPU's cycle counter (300 MHz). */
+		uint32_t start = k_cycle_get_32();
+		struct peak px = find_peak(buf->x, fs);
+		struct peak py = find_peak(buf->y, fs);
+		struct peak pz = find_peak(buf->z, fs);
+		uint32_t us = k_cyc_to_us_floor32(k_cycle_get_32() - start);
+
+		int fs_x10 = (int)(fs * 10.0f + 0.5f);
+
+		printk("buffer %c: %d.%d Hz, FFT of 3 axes in %u us, overruns %d\n",
+		       buf->name, fs_x10 / 10, fs_x10 % 10, us, buf->overruns);
+		printk("  X: peak %3d.%d Hz, %4d mg\n", px.freq_x10 / 10, px.freq_x10 % 10, px.amp_mg);
+		printk("  Y: peak %3d.%d Hz, %4d mg\n", py.freq_x10 / 10, py.freq_x10 % 10, py.amp_mg);
+		printk("  Z: peak %3d.%d Hz, %4d mg\n", pz.freq_x10 / 10, pz.freq_x10 % 10, pz.amp_mg);
+		status_led_toggle();
+
+		/* Done: the sampler may fill it again. */
+		k_msgq_put(&free_q, &buf, K_NO_WAIT);
+	}
+}
+
+/* Created and started at boot. It waits in k_msgq_get until the sampler hands over a buffer. */
+K_THREAD_DEFINE(fft_id, FFT_STACK_SIZE, fft_thread, NULL, NULL, NULL,
+		FFT_PRIORITY, 0, 0);

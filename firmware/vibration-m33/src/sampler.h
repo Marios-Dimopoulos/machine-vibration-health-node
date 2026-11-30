@@ -24,8 +24,8 @@ struct sample_buffer {
 /*
  * Two queues of buffer pointers, defined in sampler.c. A buffer is always either in one queue or
  * held by exactly one thread.
- * full_q: sampler -> processing, "this one is full".
- * free_q: processing -> sampler, "done with it, you can fill it again".
+ * full_q: sampler -> FFT thread, "this one is full".
+ * free_q: FFT thread -> sampler, "done with it, you can fill it again".
  */
 extern struct k_msgq full_q;
 extern struct k_msgq free_q;

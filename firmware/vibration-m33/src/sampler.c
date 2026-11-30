@@ -86,7 +86,7 @@ void sampler_thread(void)
 			continue;
 		}
 
-		/* Need a buffer to fill. None free: processing is too slow, throw the sample away. */
+		/* Need a buffer to fill. None free: the FFT thread is too slow, throw the sample away. */
 		if (buf == NULL) {
 			if (k_msgq_get(&free_q, &buf, K_NO_WAIT) != 0) {
 				overruns++;

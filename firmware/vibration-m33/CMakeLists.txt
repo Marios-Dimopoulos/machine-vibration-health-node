@@ -13,5 +13,5 @@ target_sources(app PRIVATE
 	src/status_led.c
 	src/adxl345.c
 	src/sampler.c
-	src/processing.c
+	src/fft.c
 )
