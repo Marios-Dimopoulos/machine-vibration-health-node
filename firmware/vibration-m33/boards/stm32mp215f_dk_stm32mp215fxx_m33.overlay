@@ -17,8 +17,15 @@
 	accel: adxl345@0 {
 		compatible = "adi,adxl345";
 		reg = <0>;
-		/* Max 5 MHz (ADXL345 Rev. G, p. 14); 1 MHz is slow and safe on jumper wires. */
-		spi-max-frequency = <1000000>;
+		/*
+		 * The ADXL345 allows up to 5 MHz and wants at least 2 MHz for the 3200 Hz and 1600 Hz
+		 * output rates (ADXL345 Rev. G, p. 14). This is a ceiling, not the clock: SPI1 can only
+		 * divide its input clock (49.12 MHz, read from the RCC by Zephyr) by 2, 4 ... 256, and the
+		 * driver picks the fastest result that is not above this value (RM0506 Rev 2, p. 3820).
+		 * /16 = 3.07 MHz is the only result between 2 and 5 MHz; asking for less than 3.07 MHz
+		 * (2 MHz, 3 MHz) gives /32 = 1.53 MHz, too slow. So I ask for the sensor's own limit.
+		 */
+		spi-max-frequency = <5000000>;
 		/* INT1 on PD13 (CN12 pin 22). Active high by default (ADXL345 Rev. G, p. 19). */
 		int1-gpios = <&gpiod 13 GPIO_ACTIVE_HIGH>;
 	};

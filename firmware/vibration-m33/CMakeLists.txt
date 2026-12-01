@@ -10,6 +10,7 @@ project(vibration-m33)
 # My source files, added to the "app" target that Zephyr created.
 target_sources(app PRIVATE
 	src/main.c
+	src/cache.c
 	src/status_led.c
 	src/adxl345.c
 	src/sampler.c

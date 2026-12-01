@@ -6,7 +6,8 @@
 
 /*
  * Start-up only: check each part in order, then become the sampler. The FFT thread
- * (fft.c) starts by itself at boot and waits for full buffers.
+ * (fft.c) starts by itself at boot and waits for full buffers. The data cache is already on
+ * (cache.c, before the drivers start).
  */
 int main(void)
 {
