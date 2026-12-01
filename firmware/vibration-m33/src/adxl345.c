@@ -5,7 +5,8 @@
 
 /*
  * The ADXL345, from my overlay: node "accel" under spi1. Filled in at build time:
- * bus = SPI1's device, chip select = PD2, 1 MHz. The settings below are not in the device tree:
+ * bus = SPI1's device, chip select = PD2, at most 5 MHz (3.07 MHz in practice, see the overlay).
+ * The settings below are not in the device tree:
  * the M33 drives the clock, 8-bit words, MSB first, SPI mode 3 (CPOL = 1, CPHA = 1,
  * ADXL345 Rev. G, p. 14).
  */
@@ -13,7 +14,10 @@ static const struct spi_dt_spec accel = SPI_DT_SPEC_GET(DT_NODELABEL(accel),
 		SPI_OP_MODE_CONTROLLER | SPI_WORD_SET(8) | SPI_TRANSFER_MSB |
 		SPI_MODE_CPOL | SPI_MODE_CPHA);
 
-/* ADXL345 registers and values (ADXL345 Rev. G: SPI p. 14, rates Table 7 p. 13, registers p. 24-26). */
+/*
+ * ADXL345 registers and values (ADXL345 Rev. G: SPI p. 14, rates Table 7 p. 13, register map p. 23,
+ * registers p. 24-27).
+ */
 #define ADXL345_REG_DEVID	0x00
 #define ADXL345_REG_BW_RATE	0x2C
 #define ADXL345_REG_POWER_CTL	0x2D
@@ -67,10 +71,10 @@ static int write_reg(uint8_t reg, uint8_t value)
 }
 
 /*
- * One axis, from its two bytes to counts. The value is two's complement, low byte first (p. 27):
- * the int16_t cast makes the top bit count as negative, so 0xFF63 is -157, not 65379.
+ * One axis, from its two bytes to raw units. The value is two's complement, low byte first
+ * (p. 27): the int16_t cast makes the top bit count as negative, so 0xFF63 is -157, not 65379.
  */
-static int16_t to_counts(uint8_t low, uint8_t high)
+static int16_t to_raw_units(uint8_t low, uint8_t high)
 {
 	return (int16_t)((high << 8) | low);
 }
@@ -161,8 +165,8 @@ int adxl345_read_xyz(int16_t *x, int16_t *y, int16_t *z)
 	int err = spi_transceive_dt(&accel, &tx_set, &rx_set);
 
 	/* rx = junk, X0, X1, Y0, Y1, Z0, Z1. Reading them clears DATA_READY (p. 19). */
-	*x = to_counts(rx[1], rx[2]);
-	*y = to_counts(rx[3], rx[4]);
-	*z = to_counts(rx[5], rx[6]);
+	*x = to_raw_units(rx[1], rx[2]);
+	*y = to_raw_units(rx[3], rx[4]);
+	*z = to_raw_units(rx[5], rx[6]);
 	return err;
 }

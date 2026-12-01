@@ -43,7 +43,10 @@ static void fft_setup(void)
 	}
 }
 
-/* One axis of a buffer, from counts to its strongest frequency. fs is the buffer's measured rate. */
+/*
+ * One axis of a buffer, from raw units to its strongest frequency. fs is the buffer's measured
+ * rate.
+ */
 static struct peak find_peak(const int16_t *axis, float fs)
 {
 	struct peak p;
@@ -55,7 +58,7 @@ static struct peak find_peak(const int16_t *axis, float fs)
 	}
 	mean /= N_SAMPLES;
 
-	/* Counts to floats (same values, room for decimals), mean removed, Hann window applied. */
+	/* Raw units to floats (same values, room for decimals), mean removed, Hann window applied. */
 	for (int i = 0; i < N_SAMPLES; i++) {
 		fft_in[i] = ((float)axis[i] - mean) * hann[i];
 	}
@@ -75,14 +78,14 @@ static struct peak find_peak(const int16_t *axis, float fs)
 
 	/*
 	 * Bin size to amplitude: x 2 / N (the FFT's own scale, one side only), x 2 again (the Hann
-	 * window halves the signal on average), then counts to mg. Exact when the frequency sits on a
-	 * bin; up to about 15 % low when it falls halfway between two bins.
+	 * window halves the signal on average), then raw units to mg. Exact when the frequency sits on
+	 * a bin; up to about 15 % low when it falls halfway between two bins.
 	 */
-	float amp_counts = max * 4.0f / N_SAMPLES;
+	float amp_raw_units = max * 4.0f / N_SAMPLES;
 
 	/* Bin k is the frequency k x fs / N. */
 	p.freq_tenths_hz = (int)(bin * fs / N_SAMPLES * 10.0f + 0.5f);
-	p.amp_mg = (int)(amp_counts * 1000.0f / ADXL345_COUNTS_PER_G + 0.5f);
+	p.amp_mg = (int)(amp_raw_units * 1000.0f / ADXL345_RAW_UNITS_PER_G + 0.5f);
 	return p;
 }
 
@@ -120,14 +123,14 @@ static void fft_thread(void *p1, void *p2, void *p3)
 		uint32_t cycles = k_cycle_get_32() - start;
 
 		timing_add(&fft_time, cycles);
-		struct timing_result fft = timing_result(&fft_time);
+		struct timing_result fft_avg_max = timing_result(&fft_time);
 
 		int fs_tenths_hz = (int)(fs * 10.0f + 0.5f);
 
 		printk("buffer %c: %d.%d Hz, dropped samples %d\n",
 		       buf->name, fs_tenths_hz / 10, fs_tenths_hz % 10, buf->dropped_samples_total);
 		printk("  FFT of 3 axes: %u us (since start-up: avg %u us, max %u us)\n",
-		       k_cyc_to_us_floor32(cycles), fft.avg_us, fft.max_us);
+		       k_cyc_to_us_floor32(cycles), fft_avg_max.avg_us, fft_avg_max.max_us);
 		printk("  sample: wake %u us (max %u), read %u us (max %u), store %u us (max %u)\n",
 		       buf->wake.avg_us, buf->wake.max_us, buf->read.avg_us, buf->read.max_us,
 		       buf->store.avg_us, buf->store.max_us);

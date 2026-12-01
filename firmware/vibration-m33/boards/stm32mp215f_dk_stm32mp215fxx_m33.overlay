@@ -26,7 +26,10 @@
 		 * (2 MHz, 3 MHz) gives /32 = 1.53 MHz, too slow. So I ask for the sensor's own limit.
 		 */
 		spi-max-frequency = <5000000>;
-		/* INT1 on PD13 (CN12 pin 22). Active high by default (ADXL345 Rev. G, p. 19). */
+		/*
+		 * INT1 on PD13 (CN12 pin 22). Active high (ADXL345 Rev. G, p. 19), which the app keeps by
+		 * writing DATA_FORMAT bit 5 (INT_INVERT) = 0 (p. 27).
+		 */
 		int1-gpios = <&gpiod 13 GPIO_ACTIVE_HIGH>;
 	};
 };

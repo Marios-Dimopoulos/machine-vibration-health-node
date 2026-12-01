@@ -87,7 +87,7 @@ How the parts connect (the Phase column says when each link is built):
 | Linux image `vibration-image` (layer `meta-vibration-node`) | the Linux system on the A35 | 1 | working: boots in 15.0 s, see Linux image |
 | ADXL345 on the DFRobot SEN0032 breakout | vibration sensor | 2, 3 | chosen (ADR-0004); header soldered, continuity checked, regulator output measured. Wired to CN12 with jumper wires as on the HAT, read over SPI1 from the M33 (see M33 firmware, wire test) |
 | HAT (KiCad PCB) | sensor connector, EEPROM, LED, button | 2, 7 | ordered: 3 bare boards at Aisler on 2026-11-26 ("Beautiful Boards": 2 layers, 1.6 mm, 35 µm copper, HASL lead-free, green/white, no stencil), uploaded as the native `kicad-hat.kicad_pcb` of commit `b747750`; delivery date not known yet. Its parts arrived by 2026-11-28 (see Inventory). Production files (Gerbers, job file, Excellon PTH/NPTH drill files) committed in `kicad-hat/production/` for reference. Design finished (ERC and DRC clean). T-shaped 2-layer board (54 x 41 mm) with rounded corners, GND poured on both layers, held by two M2 spacers (bottom corners). Component values are printed next to each part for hand assembly. J3 (test pins) runs along the left edge for the logic analyzer. J2 (sensor cable) follows J1's pin order, not the breakout's: wire it by the signal names printed next to J2. The button has an RC debounce: R4 47 kΩ pull-up, R5 10 kΩ to the switch, C2 100 nF to GND, so short bounces never cross the input's thresholds (1.61 V / 1.05 V, DS14556 Rev 2, p. 117; ADR-0007). Pads enlarged for hand soldering: 2.2 mm round on R1-R5, C1, C2, SW1; oval on U1, J2, D1; J1 and J3 unchanged. The board meets Aisler's limits: copper-to-edge 0.3 mm (the board's tightest is J1's pads at 0.42 mm), copper spacing 0.15 mm (0.25 mm next to J1), via drill 0.3 mm with a 0.2 mm ring (vias 0.7/0.3 mm), PTH ring 0.3 mm (smallest: J1 and J3 at 0.35 mm), silkscreen lines 0.15 mm and text 0.8 mm high (Aisler, "2 Layer 1.6 mm 35 µm HASL Design Rules", updated 2025-07-07, https://community.aisler.net/t/2-layer-1-6-mm-35-m-hasl-design-rules/3735) |
-| Zephyr firmware for the M33 (`firmware/`) | sampling, FFT, RPMsg | 3 | in progress: workspace and toolchain set up, Zephyr's `blinky` sample and my own app `firmware/vibration-m33/` built and running on the M33. Rebuilt step by step from 2026-11-28 to 2026-12-01: it reads the ADXL345's ID over SPI1, starts it at 100 Hz, reads every sample on its DATA_READY interrupt (INT1) and fills two alternating 256-sample buffers; an FFT thread finds the strongest frequency of each axis per buffer (CMSIS-DSP, 0.37 ms for 3 axes with the M33's data cache on, ADR-0009). SPI1 at 3.07 MHz. Measured rate about 101 Hz (125.9 KB code; see M33 firmware). No RPMsg yet |
+| Zephyr firmware for the M33 (`firmware/`) | sampling, FFT, RPMsg | 3 | in progress: workspace and toolchain set up, Zephyr's `blinky` sample and my own app `firmware/vibration-m33/` built and running on the M33. Rebuilt step by step from 2026-11-28 to 2026-12-01: it reads the ADXL345's ID over SPI1, starts it at 100 Hz, reads every sample on its DATA_READY interrupt (INT1) and fills two alternating 256-sample buffers; an FFT thread finds the strongest frequency of each axis per buffer (CMSIS-DSP, 0.37 ms for 3 axes with the M33's data cache on, ADR-0009). SPI1 at 3.07 MHz. Measured rate about 101 Hz (126.1 KB code; see M33 firmware). No RPMsg yet |
 | remoteproc + RPMsg | M33 <-> Linux communication | 3 | in progress: remoteproc loads, starts and stops the firmware, and RPMsg carries messages both ways with Zephyr's sample (see M33 firmware). Not used by an own app yet |
 | 5 V fan (Waveshare Fan-4010-5V) | the "machine" being monitored | 3, 7 | received, not used |
 | RAUC A/B updates, dm-verity, watchdog | updates with rollback, read-only rootfs | 5 | planned |
@@ -272,8 +272,8 @@ The ADXL345 breakout on jumper wires to CN12, with the HAT's connections (read f
 - `vibration-m33` overlay (`boards/stm32mp215f_dk_stm32mp215fxx_m33.overlay`): the ADXL345 as a child
   of `spi1` (`compatible = "adi,adxl345"`, 1 MHz at the time; 3.07 MHz now, see below), chip
   select as a GPIO on PD2 (`cs-gpios`) instead of the SPI block's hardware NSS, so NSS is left out
-  of `pinctrl-0`. Zephyr's ADXL345 driver is not
-  built (`CONFIG_SENSOR` off): the app reads the register itself, SPI mode 3 (CPOL = 1, CPHA = 1).
+  of `pinctrl-0`. Zephyr's ADXL345 driver is not built (`CONFIG_SENSOR` off): the app reads the
+  register itself, SPI mode 3 (CPOL = 1, CPHA = 1).
 - Result: reading register 0x00 (DEVID) returns 0xE5, the fixed ID (ADXL345 Rev. G, p. 24; SPI mode
   and read bit, p. 14). So SPI1 works from the M33 with ST's boot setup, on the HAT's pins.
 - Interrupts (same day): `int1-gpios` (PD13) and `int2-gpios` (PC7) added to the `accel` node, both
@@ -305,11 +305,12 @@ The app is split by job, in `firmware/vibration-m33/src/`:
 | `fft.c` | the FFT thread (`K_THREAD_DEFINE`, priority 5, 2 KB stack): an FFT of each axis of every full buffer, prints the strongest frequency |
 | `timing.c/.h` | measures how long things take with the cycle counter: adds up times, gives the average and the worst case. Used by the sampler and the FFT thread |
 
-- Data: X, Y, Z as signed 16-bit counts, two's complement, low byte first (p. 27). `DATA_FORMAT` is
-  written as 0x00 while the sensor is in standby, and read back: ±2 g, 10-bit, 4-wire SPI,
-  interrupts active high (p. 27; also the reset value, p. 23, but written so it never depends on
-  an earlier run). The typical scale is 256 counts per g, 230 to 282 from chip to chip (p. 3). At
-  rest my sensor reads a total of about 1.05 g, inside that spread.
+- Data: X, Y, Z as signed 16-bit raw units, two's complement, low byte first (p. 27).
+  `DATA_FORMAT` is written as 0x00 while the sensor is in standby, and read back: ±2 g, 10-bit,
+  4-wire SPI, interrupts active high (p. 27; also the reset value, p. 23, but written so it never
+  depends on an earlier run). The typical scale is 256 raw units per g (the datasheet calls a raw
+  unit "LSB"), 230 to 282 from chip to chip (p. 3). At rest my sensor reads a total of about
+  1.05 g, inside that spread.
 - Ping-pong buffers: buffers A and B, 256 samples each (`N_SAMPLES`), one array per axis. The
   sampler (the main thread, priority 0, the higher one) fills one while the FFT thread works on
   the other. Two message queues pass buffer pointers: `full_q` (sampler to FFT thread) and
@@ -323,8 +324,8 @@ The app is split by job, in `firmware/vibration-m33/src/`:
 - FFT, per axis: mean removed, Hann window, real FFT (`arm_rfft_fast_f32`), the size of each bin
   (`arm_cmplx_mag_f32`), the strongest of bins 1 to 127 (`arm_max_f32`). Bin k is k × fs / 256,
   with fs measured from each buffer's own fill time: 0.396 Hz per bin, up to 50.6 Hz (fs / 2). The
-  amplitude is scaled to mg (× 4 / N for the FFT and the window, then counts to mg); checked on my
-  PC with the same CMSIS-DSP code: a sine of 100 counts on a bin reads 99.6, up to about 15 % low
+  amplitude is scaled to mg (× 4 / N for the FFT and the window, then raw units to mg); checked on my
+  PC with the same CMSIS-DSP code: a sine of 100 raw units on a bin reads 99.6, up to about 15 % low
   halfway between two bins. Enabled in `prj.conf` with `CONFIG_FPU`, `CONFIG_FPU_SHARING` (the
   M33's single-precision FPU, DS14556 Rev 2, p. 5) and `CONFIG_CMSIS_DSP`. The size-independent
   `arm_rfft_fast_init_f32()` keeps the tables of every FFT size in flash: 125.5 KB of code against
@@ -482,7 +483,7 @@ Observed on the physical board and in ST documentation:
     Limits for the burst: each FIFO sample is still its own 7-byte read, with CS high between reads
     above 1.6 MHz SPI, and the FIFO holds only 10 ms at 3200 Hz (32 samples), so a burst must be read
     before it overflows (p. 21). Measured for the first option (see M33 firmware): about 45 µs per
-    sample on average (5 + 39 + 1 µs, worst about 72 µs), so about 15 % of the CPU at 3200 Hz, with
+    sample on average (5 + 39 + 1 µs, worst about 75 µs), so about 15 % of the CPU at 3200 Hz, with
     every sample well inside its 312.5 µs.
 
 ## Decisions

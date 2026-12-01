@@ -9,7 +9,7 @@
 #define N_SAMPLES	256
 
 /*
- * One buffer of samples, in counts, one array per axis (the FFT works on one axis at a time).
+ * One buffer of samples, in raw units, one array per axis (the FFT works on one axis at a time).
  * The name, the timing, the sampler's own times and the dropped-sample count travel with the
  * buffer, so no other shared variables are needed.
  */
@@ -44,7 +44,9 @@ extern struct k_msgq free_q;
 /* Listen on INT1, then let the sensor drive it, and make both buffers free. false if that fails. */
 bool sampler_init(void);
 
-/* The sampling loop. It runs in the main thread, which main() turns into the sampler. Never returns. */
+/* The sampling loop. It runs in the main thread, which main() turns into the sampler. Never
+ * returns.
+ */
 void sampler_thread(void);
 
 #endif
