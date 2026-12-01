@@ -30,7 +30,7 @@ static const struct spi_dt_spec accel = SPI_DT_SPEC_GET(DT_NODELABEL(accel),
  * right-justified with sign extension (bit 2), +-2 g (bits 1:0 = 00). The same as the reset value,
  * but written, so it never depends on what an earlier run left in the sensor.
  */
-#define ADXL345_FORMAT_2G_10BIT	0x00
+#define ADXL345_DATA_FORMAT	0x00
 #define ADXL345_DATA_READY	0x80	/* bit 7 in INT_ENABLE and INT_MAP */
 #define ADXL345_READ		0x80	/* bit 7 of the first byte: 1 = read, 0 = write */
 #define ADXL345_MULTI		0x40	/* bit 6 of the first byte: 1 = several registers in a row */
@@ -87,7 +87,7 @@ static bool start_measuring(void)
 	uint8_t power = 0;
 
 	if (write_reg(ADXL345_REG_POWER_CTL, 0x00) != 0 ||
-	    write_reg(ADXL345_REG_DATA_FORMAT, ADXL345_FORMAT_2G_10BIT) != 0 ||
+	    write_reg(ADXL345_REG_DATA_FORMAT, ADXL345_DATA_FORMAT) != 0 ||
 	    write_reg(ADXL345_REG_BW_RATE, ADXL345_RATE_100HZ) != 0 ||
 	    write_reg(ADXL345_REG_POWER_CTL, ADXL345_MEASURE) != 0) {
 		printk("SPI: write failed\n");
@@ -102,7 +102,7 @@ static bool start_measuring(void)
 	}
 
 	printk("DATA_FORMAT = 0x%02X, BW_RATE = 0x%02X, POWER_CTL = 0x%02X\n", format, rate, power);
-	return (format == ADXL345_FORMAT_2G_10BIT) && (rate == ADXL345_RATE_100HZ) &&
+	return (format == ADXL345_DATA_FORMAT) && (rate == ADXL345_RATE_100HZ) &&
 	       (power == ADXL345_MEASURE);
 }
 

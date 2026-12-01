@@ -25,7 +25,7 @@ static float magnitude[N_BINS];
 
 /* The strongest frequency of one axis, as whole numbers, since printk cannot print floats. */
 struct peak {
-	int freq_x10;	/* in tenths of a Hz */
+	int freq_tenths_hz;	/* in tenths of a Hz */
 	int amp_mg;	/* amplitude of that frequency, in milli-g */
 };
 
@@ -80,7 +80,7 @@ static struct peak find_peak(const int16_t *axis, float fs)
 	float amp_counts = max * 4.0f / N_SAMPLES;
 
 	/* Bin k is the frequency k x fs / N. */
-	p.freq_x10 = (int)(bin * fs / N_SAMPLES * 10.0f + 0.5f);
+	p.freq_tenths_hz = (int)(bin * fs / N_SAMPLES * 10.0f + 0.5f);
 	p.amp_mg = (int)(amp_counts * 1000.0f / ADXL345_COUNTS_PER_G + 0.5f);
 	return p;
 }
@@ -88,7 +88,7 @@ static struct peak find_peak(const int16_t *axis, float fs)
 /*
  * The FFT thread: sleeps until a buffer is full, finds the strongest frequency of each
  * axis, gives the buffer back. It must give each buffer back before the sampler fills the other
- * one, or samples are lost (counted as overruns).
+ * one, or samples are lost (counted in dropped_samples_total).
  */
 static void fft_thread(void *p1, void *p2, void *p3)
 {
@@ -115,13 +115,16 @@ static void fft_thread(void *p1, void *p2, void *p3)
 		struct peak pz = find_peak(buf->z, fs);
 		uint32_t us = k_cyc_to_us_floor32(k_cycle_get_32() - start);
 
-		int fs_x10 = (int)(fs * 10.0f + 0.5f);
+		int fs_tenths_hz = (int)(fs * 10.0f + 0.5f);
 
-		printk("buffer %c: %d.%d Hz, FFT of 3 axes in %u us, overruns %d\n",
-		       buf->name, fs_x10 / 10, fs_x10 % 10, us, buf->overruns);
-		printk("  X: peak %3d.%d Hz, %4d mg\n", px.freq_x10 / 10, px.freq_x10 % 10, px.amp_mg);
-		printk("  Y: peak %3d.%d Hz, %4d mg\n", py.freq_x10 / 10, py.freq_x10 % 10, py.amp_mg);
-		printk("  Z: peak %3d.%d Hz, %4d mg\n", pz.freq_x10 / 10, pz.freq_x10 % 10, pz.amp_mg);
+		printk("buffer %c: %d.%d Hz, FFT of 3 axes in %u us, dropped samples %d\n",
+		       buf->name, fs_tenths_hz / 10, fs_tenths_hz % 10, us, buf->dropped_samples_total);
+		printk("  X: peak %3d.%d Hz, %4d mg\n",
+		       px.freq_tenths_hz / 10, px.freq_tenths_hz % 10, px.amp_mg);
+		printk("  Y: peak %3d.%d Hz, %4d mg\n",
+		       py.freq_tenths_hz / 10, py.freq_tenths_hz % 10, py.amp_mg);
+		printk("  Z: peak %3d.%d Hz, %4d mg\n",
+		       pz.freq_tenths_hz / 10, pz.freq_tenths_hz % 10, pz.amp_mg);
 		status_led_toggle();
 
 		/* Done: the sampler may fill it again. */

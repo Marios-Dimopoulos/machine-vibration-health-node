@@ -8,8 +8,8 @@
 
 /*
  * One buffer of samples, in counts, one array per axis (the FFT works on one axis at a time).
- * The name, the timing and the overrun count travel with the buffer, so no other shared variables
- * are needed.
+ * The name, the timing and the dropped-sample count travel with the buffer, so no other shared
+ * variables are needed.
  */
 struct sample_buffer {
 	char name;		/* 'A' or 'B' */
@@ -18,7 +18,8 @@ struct sample_buffer {
 	int16_t z[N_SAMPLES];
 	int64_t start_ms;	/* uptime when the first sample was stored */
 	int64_t end_ms;		/* uptime when the last sample was stored */
-	int overruns;		/* samples thrown away so far, because no buffer was free */
+	/* samples thrown away since start-up, because no buffer was free (a running total) */
+	int dropped_samples_total;
 };
 
 /*

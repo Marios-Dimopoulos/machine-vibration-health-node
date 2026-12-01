@@ -63,8 +63,8 @@ bool sampler_init(void)
 void sampler_thread(void)
 {
 	struct sample_buffer *buf = NULL;	/* the buffer being filled, NULL if none */
-	int count = 0;				/* samples stored in buf so far */
-	int overruns = 0;
+	int sample_count = 0;			/* samples stored in buf so far */
+	int dropped_samples_total = 0;		/* since start-up */
 	int16_t x, y, z;
 
 	while (1) {
@@ -89,27 +89,27 @@ void sampler_thread(void)
 		/* Need a buffer to fill. None free: the FFT thread is too slow, throw the sample away. */
 		if (buf == NULL) {
 			if (k_msgq_get(&free_q, &buf, K_NO_WAIT) != 0) {
-				overruns++;
+				dropped_samples_total++;
 				continue;
 			}
-			count = 0;
+			sample_count = 0;
 		}
 
 		int64_t now = k_uptime_get();
 
-		if (count == 0) {
+		if (sample_count == 0) {
 			buf->start_ms = now;
 		}
 
-		buf->x[count] = x;
-		buf->y[count] = y;
-		buf->z[count] = z;
-		count++;
+		buf->x[sample_count] = x;
+		buf->y[sample_count] = y;
+		buf->z[sample_count] = z;
+		sample_count++;
 
 		/* Full: hand it over. full_q has room for both buffers, so this never has to wait. */
-		if (count == N_SAMPLES) {
+		if (sample_count == N_SAMPLES) {
 			buf->end_ms = now;
-			buf->overruns = overruns;
+			buf->dropped_samples_total = dropped_samples_total;
 			k_msgq_put(&full_q, &buf, K_NO_WAIT);
 			buf = NULL;
 		}
