@@ -23,8 +23,11 @@ static const struct spi_dt_spec accel = SPI_DT_SPEC_GET(DT_NODELABEL(accel),
 #define ADXL345_REG_POWER_CTL	0x2D
 #define ADXL345_REG_INT_ENABLE	0x2E
 #define ADXL345_REG_INT_MAP	0x2F
+#define ADXL345_REG_INT_SOURCE	0x30	/* which interrupt events happened (read only) */
 #define ADXL345_REG_DATA_FORMAT	0x31
 #define ADXL345_REG_DATAX0	0x32	/* first of the 6 data registers, 0x32 to 0x37 */
+#define ADXL345_REG_FIFO_CTL	0x38	/* FIFO mode and watermark */
+#define ADXL345_REG_FIFO_STATUS	0x39	/* bits 5:0 = samples waiting in the FIFO */
 #define ADXL345_DEVID		0xE5	/* fixed device ID */
 #define ADXL345_RATE_100HZ	0x0A	/* BW_RATE rate code 1010: 100 Hz output data rate */
 #define ADXL345_MEASURE		0x08	/* POWER_CTL bit 3: 1 = measure, 0 = standby */
@@ -35,7 +38,13 @@ static const struct spi_dt_spec accel = SPI_DT_SPEC_GET(DT_NODELABEL(accel),
  * but written, so it never depends on what an earlier run left in the sensor.
  */
 #define ADXL345_DATA_FORMAT	0x00
-#define ADXL345_DATA_READY	0x80	/* bit 7 in INT_ENABLE and INT_MAP */
+/*
+ * FIFO_CTL (p. 27-28): bits 7:6 = 10, stream mode (the FIFO keeps the newest 32 samples); bits 4:0
+ * = 16, the watermark: the watermark interrupt is up while 16 or more samples wait (p. 21).
+ */
+#define ADXL345_FIFO_STREAM_16	0x90
+#define ADXL345_WATERMARK	0x02	/* bit 1 in INT_ENABLE, INT_MAP and INT_SOURCE */
+#define ADXL345_OVERRUN		0x01	/* bit 0 in INT_SOURCE: data was lost (p. 20) */
 #define ADXL345_READ		0x80	/* bit 7 of the first byte: 1 = read, 0 = write */
 #define ADXL345_MULTI		0x40	/* bit 6 of the first byte: 1 = several registers in a row */
 
@@ -80,18 +89,20 @@ static int16_t to_raw_units(uint8_t low, uint8_t high)
 }
 
 /*
- * Start measuring at 100 Hz, +-2 g. The sensor powers up in standby (p. 26). Standby first, so the
- * settings change while it is stopped, even if it still runs from an earlier start of the M33.
- * Then read the registers back, to prove that the writes arrived.
+ * Start measuring at 100 Hz, +-2 g, through the FIFO. The sensor powers up in standby (p. 26).
+ * Standby first, so the settings change while it is stopped, even if it still runs from an earlier
+ * start of the M33. Then read the registers back, to prove that the writes arrived.
  */
 static bool start_measuring(void)
 {
 	uint8_t format = 0;
+	uint8_t fifo = 0;
 	uint8_t rate = 0;
 	uint8_t power = 0;
 
 	if (write_reg(ADXL345_REG_POWER_CTL, 0x00) != 0 ||
 	    write_reg(ADXL345_REG_DATA_FORMAT, ADXL345_DATA_FORMAT) != 0 ||
+	    write_reg(ADXL345_REG_FIFO_CTL, ADXL345_FIFO_STREAM_16) != 0 ||
 	    write_reg(ADXL345_REG_BW_RATE, ADXL345_RATE_100HZ) != 0 ||
 	    write_reg(ADXL345_REG_POWER_CTL, ADXL345_MEASURE) != 0) {
 		printk("SPI: write failed\n");
@@ -99,15 +110,17 @@ static bool start_measuring(void)
 	}
 
 	if (read_reg(ADXL345_REG_DATA_FORMAT, &format) != 0 ||
+	    read_reg(ADXL345_REG_FIFO_CTL, &fifo) != 0 ||
 	    read_reg(ADXL345_REG_BW_RATE, &rate) != 0 ||
 	    read_reg(ADXL345_REG_POWER_CTL, &power) != 0) {
 		printk("SPI: read-back failed\n");
 		return false;
 	}
 
-	printk("DATA_FORMAT = 0x%02X, BW_RATE = 0x%02X, POWER_CTL = 0x%02X\n", format, rate, power);
-	return (format == ADXL345_DATA_FORMAT) && (rate == ADXL345_RATE_100HZ) &&
-	       (power == ADXL345_MEASURE);
+	printk("DATA_FORMAT = 0x%02X, FIFO_CTL = 0x%02X, BW_RATE = 0x%02X, POWER_CTL = 0x%02X\n",
+	       format, fifo, rate, power);
+	return (format == ADXL345_DATA_FORMAT) && (fifo == ADXL345_FIFO_STREAM_16) &&
+	       (rate == ADXL345_RATE_100HZ) && (power == ADXL345_MEASURE);
 }
 
 bool adxl345_init(void)
@@ -133,18 +146,37 @@ bool adxl345_init(void)
 	return start_measuring();
 }
 
-bool adxl345_enable_data_ready(void)
+bool adxl345_enable_watermark(void)
 {
 	/*
-	 * INT_MAP bit 7 = 0: DATA_READY to INT1. Then INT_ENABLE bit 7 = 1: drive the pin. In that
-	 * order (p. 26: configure interrupts before enabling their outputs).
+	 * INT_MAP = 0: every interrupt to INT1. Then INT_ENABLE bit 1 = 1: only the watermark drives
+	 * the pin. In that order (p. 26: configure interrupts before enabling their outputs).
 	 */
 	if (write_reg(ADXL345_REG_INT_MAP, 0x00) != 0 ||
-	    write_reg(ADXL345_REG_INT_ENABLE, ADXL345_DATA_READY) != 0) {
+	    write_reg(ADXL345_REG_INT_ENABLE, ADXL345_WATERMARK) != 0) {
 		printk("INT1: sensor setup failed\n");
 		return false;
 	}
 	return true;
+}
+
+int adxl345_fifo_entries(uint8_t *n)
+{
+	uint8_t status = 0;
+	int err = read_reg(ADXL345_REG_FIFO_STATUS, &status);
+
+	/* Bits 5:0 = entries; bit 7 is the trigger flag, not used (p. 28). */
+	*n = status & 0x3F;
+	return err;
+}
+
+int adxl345_overrun(bool *lost)
+{
+	uint8_t source = 0;
+	int err = read_reg(ADXL345_REG_INT_SOURCE, &source);
+
+	*lost = (source & ADXL345_OVERRUN) != 0;
+	return err;
 }
 
 int adxl345_read_xyz(int16_t *x, int16_t *y, int16_t *z)
@@ -152,7 +184,9 @@ int adxl345_read_xyz(int16_t *x, int16_t *y, int16_t *z)
 	/*
 	 * The 6 data registers (X, Y, Z, 2 bytes each) in one transfer: byte 1 = read + multi + 0x32,
 	 * then 6 more bytes for the answers. One transfer, so all three axes come from the same
-	 * sample (p. 27).
+	 * sample (p. 27). With the FIFO on, each call takes out the oldest waiting sample. CS goes high
+	 * at the end of each transfer, which gives the FIFO the 5 µs it needs before the next read above
+	 * 1.6 MHz SPI (p. 21).
 	 */
 	uint8_t tx[7] = { ADXL345_READ | ADXL345_MULTI | ADXL345_REG_DATAX0 };
 	uint8_t rx[7];
@@ -164,7 +198,7 @@ int adxl345_read_xyz(int16_t *x, int16_t *y, int16_t *z)
 
 	int err = spi_transceive_dt(&accel, &tx_set, &rx_set);
 
-	/* rx = junk, X0, X1, Y0, Y1, Z0, Z1. Reading them clears DATA_READY (p. 19). */
+	/* rx = junk, X0, X1, Y0, Y1, Z0, Z1. */
 	*x = to_raw_units(rx[1], rx[2]);
 	*y = to_raw_units(rx[3], rx[4]);
 	*z = to_raw_units(rx[5], rx[6]);

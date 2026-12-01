@@ -55,7 +55,7 @@ bool sampler_init(void)
 	}
 
 	/* Then the sensor side, so its first rising edge always finds someone listening. */
-	if (!adxl345_enable_data_ready()) {
+	if (!adxl345_enable_watermark()) {
 		return false;
 	}
 
