@@ -15,4 +15,5 @@ target_sources(app PRIVATE
 	src/adxl345.c
 	src/sampler.c
 	src/fft.c
+	src/timing.c
 )

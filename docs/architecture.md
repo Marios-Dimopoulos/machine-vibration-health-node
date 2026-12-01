@@ -303,6 +303,7 @@ The app is split by job, in `firmware/vibration-m33/src/`:
 | `adxl345.c/.h` | the sensor over SPI1: registers, ID check, start at 100 Hz, enable DATA_READY, read X/Y/Z. The register defines stay private to the `.c` |
 | `sampler.c/.h` | INT1 interrupt and semaphore, the two buffers and their queues, the sampling loop |
 | `fft.c` | the FFT thread (`K_THREAD_DEFINE`, priority 5, 2 KB stack): an FFT of each axis of every full buffer, prints the strongest frequency |
+| `timing.c/.h` | measures how long things take with the cycle counter: adds up times, gives the average and the worst case. Used by the sampler and the FFT thread |
 
 - Data: X, Y, Z as signed 16-bit counts, two's complement, low byte first (p. 27). `DATA_FORMAT` is
   written as 0x00 while the sensor is in standby, and read back: ±2 g, 10-bit, 4-wire SPI,
@@ -349,8 +350,9 @@ The app is split by job, in `firmware/vibration-m33/src/`:
   gave /32 = 1.53 MHz (read from `SPI_CFG1` on the board). Only /16 = 3.07 MHz lies between the
   ADXL345's 2 MHz minimum for 3200 Hz and its 5 MHz maximum (ADXL345 Rev. G, p. 14), so the overlay
   asks for 5 MHz and gets 3.07 MHz. DEVID and the data stay correct at 3.07 MHz on the jumper wires.
-- Time per sample, measured by the sampler with the cycle counter (DCACHE on, SPI 3.07 MHz) and
-  printed once per buffer: interrupt handler to sampler running 5 µs (max 18), the 7-byte SPI read
+- Time per sample, measured by the sampler with the cycle counter through `timing.c` (DCACHE on,
+  SPI 3.07 MHz) and printed once per buffer, together with the FFT's time since start-up (average
+  371 µs, worst 375 µs): interrupt handler to sampler running 5 µs (max 18), the 7-byte SPI read
   39 µs (max 50; about 18 µs on the wire, the rest the polling SPI driver), storing it 1 µs (max 4).
   The interrupt entry before my handler is not included.
 

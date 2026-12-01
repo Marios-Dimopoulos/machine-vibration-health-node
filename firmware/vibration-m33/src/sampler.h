@@ -3,13 +3,15 @@
 
 #include <zephyr/kernel.h>
 
+#include "timing.h"
+
 /* Samples per buffer, at 100 Hz one buffer every ~2.5 s. Larger when the sample rate goes up. */
 #define N_SAMPLES	256
 
 /*
  * One buffer of samples, in counts, one array per axis (the FFT works on one axis at a time).
- * The name, the timing and the dropped-sample count travel with the buffer, so no other shared
- * variables are needed.
+ * The name, the timing, the sampler's own times and the dropped-sample count travel with the
+ * buffer, so no other shared variables are needed.
  */
 struct sample_buffer {
 	char name;		/* 'A' or 'B' */
@@ -20,6 +22,14 @@ struct sample_buffer {
 	int64_t end_ms;		/* uptime when the last sample was stored */
 	/* samples thrown away since start-up, because no buffer was free (a running total) */
 	int dropped_samples_total;
+	/*
+	 * How long the sampler spent per stored sample, to judge the CPU load at higher rates:
+	 * wake = from the interrupt handler to the sampler running, read = the SPI read,
+	 * store = the bookkeeping that puts the sample into the buffer.
+	 */
+	struct timing_result wake;
+	struct timing_result read;
+	struct timing_result store;
 };
 
 /*

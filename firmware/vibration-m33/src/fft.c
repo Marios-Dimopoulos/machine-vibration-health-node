@@ -5,6 +5,7 @@
 #include "adxl345.h"
 #include "sampler.h"
 #include "status_led.h"
+#include "timing.h"
 
 /* Zephyr: a smaller number is a higher priority. main (the sampler) runs at 0. */
 #define FFT_PRIORITY	5
@@ -93,8 +94,11 @@ static struct peak find_peak(const int16_t *axis, float fs)
 static void fft_thread(void *p1, void *p2, void *p3)
 {
 	struct sample_buffer *buf;
+	/* The time of the three FFTs, over every buffer since start-up (timing.c). */
+	struct timing_stats fft_time;
 
 	fft_setup();
+	timing_reset(&fft_time);
 
 	while (1) {
 		k_msgq_get(&full_q, &buf, K_FOREVER);
@@ -113,12 +117,20 @@ static void fft_thread(void *p1, void *p2, void *p3)
 		struct peak px = find_peak(buf->x, fs);
 		struct peak py = find_peak(buf->y, fs);
 		struct peak pz = find_peak(buf->z, fs);
-		uint32_t us = k_cyc_to_us_floor32(k_cycle_get_32() - start);
+		uint32_t cycles = k_cycle_get_32() - start;
+
+		timing_add(&fft_time, cycles);
+		struct timing_result fft = timing_result(&fft_time);
 
 		int fs_tenths_hz = (int)(fs * 10.0f + 0.5f);
 
-		printk("buffer %c: %d.%d Hz, FFT of 3 axes in %u us, dropped samples %d\n",
-		       buf->name, fs_tenths_hz / 10, fs_tenths_hz % 10, us, buf->dropped_samples_total);
+		printk("buffer %c: %d.%d Hz, dropped samples %d\n",
+		       buf->name, fs_tenths_hz / 10, fs_tenths_hz % 10, buf->dropped_samples_total);
+		printk("  FFT of 3 axes: %u us (since start-up: avg %u us, max %u us)\n",
+		       k_cyc_to_us_floor32(cycles), fft.avg_us, fft.max_us);
+		printk("  sample: wake %u us (max %u), read %u us (max %u), store %u us (max %u)\n",
+		       buf->wake.avg_us, buf->wake.max_us, buf->read.avg_us, buf->read.max_us,
+		       buf->store.avg_us, buf->store.max_us);
 		printk("  X: peak %3d.%d Hz, %4d mg\n",
 		       px.freq_tenths_hz / 10, px.freq_tenths_hz % 10, px.amp_mg);
 		printk("  Y: peak %3d.%d Hz, %4d mg\n",

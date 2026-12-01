@@ -3,6 +3,7 @@
 
 #include "adxl345.h"
 #include "sampler.h"
+#include "timing.h"
 
 /* The ADXL345's INT1 pin, from the "int1-gpios" property of my accel node: PD13. */
 static const struct gpio_dt_spec int1 = GPIO_DT_SPEC_GET(DT_NODELABEL(accel), int1_gpios);
@@ -18,9 +19,17 @@ static struct sample_buffer buffers[2] = { { .name = 'A' }, { .name = 'B' } };
 K_MSGQ_DEFINE(full_q, sizeof(struct sample_buffer *), 2, 4);
 K_MSGQ_DEFINE(free_q, sizeof(struct sample_buffer *), 2, 4);
 
+/*
+ * Cycle counter when the interrupt handler ran, for the sampler's "wake" time. volatile: written in
+ * the interrupt behind the sampler's back, so the compiler must really read it from memory each
+ * time. A 32-bit write is one instruction on the M33, so it is never seen half-written.
+ */
+static volatile uint32_t irq_cycles;
+
 /* Runs inside the interrupt, so it only signals; the work happens in the sampler loop. */
 static void int1_handler(const struct device *port, struct gpio_callback *cb, uint32_t pins)
 {
+	irq_cycles = k_cycle_get_32();
 	k_sem_give(&data_ready);
 }
 
@@ -66,6 +75,12 @@ void sampler_thread(void)
 	int sample_count = 0;			/* samples stored in buf so far */
 	int dropped_samples_total = 0;		/* since start-up */
 	int16_t x, y, z;
+	/* The sampler's own times per stored sample, over the current buffer (timing.c). */
+	struct timing_stats wake, read, store;
+
+	timing_reset(&wake);
+	timing_reset(&read);
+	timing_reset(&store);
 
 	while (1) {
 		/*
@@ -74,12 +89,14 @@ void sampler_thread(void)
 		 * data below still clears it.
 		 */
 		bool fresh = (k_sem_take(&data_ready, K_MSEC(100)) == 0);
+		uint32_t t_awake = k_cycle_get_32();
 
 		/* Must happen after every sample: clears DATA_READY, so INT1 can rise again. */
 		if (adxl345_read_xyz(&x, &y, &z) != 0) {
 			printk("SPI: data read failed\n");
 			continue;
 		}
+		uint32_t t_read = k_cycle_get_32();
 
 		/* After a timeout the sample came late: not stored, it would break the even spacing. */
 		if (!fresh) {
@@ -93,6 +110,9 @@ void sampler_thread(void)
 				continue;
 			}
 			sample_count = 0;
+			timing_reset(&wake);
+			timing_reset(&read);
+			timing_reset(&store);
 		}
 
 		int64_t now = k_uptime_get();
@@ -106,10 +126,20 @@ void sampler_thread(void)
 		buf->z[sample_count] = z;
 		sample_count++;
 
+		/* The three times of this sample (unsigned subtraction is right across a wrap). */
+		uint32_t t_stored = k_cycle_get_32();
+
+		timing_add(&wake, t_awake - irq_cycles);
+		timing_add(&read, t_read - t_awake);
+		timing_add(&store, t_stored - t_read);
+
 		/* Full: hand it over. full_q has room for both buffers, so this never has to wait. */
 		if (sample_count == N_SAMPLES) {
 			buf->end_ms = now;
 			buf->dropped_samples_total = dropped_samples_total;
+			buf->wake = timing_result(&wake);
+			buf->read = timing_result(&read);
+			buf->store = timing_result(&store);
 			k_msgq_put(&full_q, &buf, K_NO_WAIT);
 			buf = NULL;
 		}
