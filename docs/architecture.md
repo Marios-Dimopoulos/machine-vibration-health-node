@@ -302,7 +302,7 @@ The app is split by job, in `firmware/vibration-m33/src/`:
 | `main.c` | start-up only: LD3, then the sensor, then the interrupt; LD3 steady on if a step fails. Then `main` becomes the sampler |
 | `cache.c` | turns the M33's data cache on before any driver starts (`SYS_INIT`, `PRE_KERNEL_1`, ADR-0009) |
 | `status_led.c/.h` | LD3 (PH12): blinks while all is well, steady on after a failure |
-| `adxl345.c/.h` | the sensor over SPI1: registers, ID check, start measuring (rate, range, FIFO in stream mode), enable the watermark interrupt, read the Overrun bit, the FIFO's entries and one X/Y/Z sample. The register defines stay private to the `.c` |
+| `adxl345.c/.h` | the sensor over SPI1: registers, ID check, start measuring (empty what an earlier run left in the FIFO, then rate, range, FIFO in stream mode), enable the watermark interrupt, read the Overrun bit, the FIFO's entries and one X/Y/Z sample. The register defines stay private to the `.c` |
 | `sampler.c/.h` | INT1 interrupt and semaphore, the two buffers and their queues, the sampling loop: empties the FIFO on each watermark interrupt, measures the rate between interrupts, marks buffers with lost samples bad |
 | `fft.c` | the FFT thread (`K_THREAD_DEFINE`, priority 5, 2 KB stack): checks at start-up that CMSIS-DSP has tables for `N_SAMPLES`, skips and counts bad buffers, runs an FFT of each axis of every good buffer and prints the strongest frequency |
 | `timing.c/.h` | measures how long things take with the cycle counter: adds up times, gives the average and the worst case. Used by the sampler and the FFT thread |
@@ -346,10 +346,13 @@ The app is split by job, in `firmware/vibration-m33/src/`:
   and no bad buffers in normal running. Per sample: interrupt to sampler 4 µs (max 5), SPI read
   41 µs (max 45), storing 0 µs (max 6); FFT of 3 axes of 2048 samples 4.05 ms (max 4.06 ms),
   including the times the sampler interrupts it. Sampling takes about 0.73 ms per batch of 16,
-  every 4.94 ms: about 15 % of the CPU. The first buffer after restarting the firmware is always
-  bad: standby keeps the FIFO's contents (ADXL345 Rev. G, p. 13), so the samples and the Overrun
-  bit of the previous run are still there; switching the FIFO to bypass mode would empty it
-  (p. 21).
+  every 4.94 ms: about 15 % of the CPU.
+- Restarting the firmware: stopping the M33 (remoteproc `stop`) does not stop the sensor, and
+  standby keeps the FIFO's contents (ADXL345 Rev. G, p. 13), so the next start found a full FIFO
+  with the Overrun bit set, and its first buffer was reported bad. `start_measuring()` now puts the
+  sensor in standby, reads out every sample still in the FIFO and throws them away, which clears
+  Overrun (p. 20), and only then sets it up. Tested on the board (2026-12-06): after a stop and a
+  start, the first buffer is good and no buffer is bad.
 - Result on the board (2026-11-30, before the FFT): A and B alternate every 2516-2518 ms with no
   dropped samples. The mean of 256 samples moves by about 1 mg at rest, against about ±4 mg for a
   single sample.
