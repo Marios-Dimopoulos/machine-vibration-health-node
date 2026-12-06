@@ -89,6 +89,60 @@ static int16_t to_raw_units(uint8_t low, uint8_t high)
 	return (int16_t)((high << 8) | low);
 }
 
+/*
+ * Start measuring with the rate and range above, through the FIFO. The sensor powers up in standby.
+ * Standby first, so the settings change while it is stopped, even if it still runs from an earlier
+ * start of the M33. Then read the registers back, to prove that the writes arrived.
+ */
+static bool start_measuring(void)
+{
+	uint8_t format = 0;
+	uint8_t fifo = 0;
+	uint8_t rate = 0;
+	uint8_t power = 0;
+	uint8_t old_entries = 0;
+	int16_t x, y, z;
+
+	if (write_reg(ADXL345_REG_POWER_CTL, 0x00) != 0 ||
+	    adxl345_fifo_entries(&old_entries) != 0) {
+		printk("SPI: standby failed\n");
+		return false;
+	}
+
+	/*
+	 * Throw away what an earlier run left in the FIFO. Stopping the M33 does not stop the sensor,
+	 * and standby keeps the FIFO (p. 13), so it is full and its Overrun bit is set. Reading the
+	 * FIFO empty clears Overrun (p. 20); otherwise the first buffer would be reported bad.
+	 */
+	for (int i = 0; i < old_entries; i++) {
+		if (adxl345_read_xyz(&x, &y, &z) != 0) {
+			printk("SPI: read failed\n");
+			return false;
+		}
+	}
+
+	if (write_reg(ADXL345_REG_DATA_FORMAT, ADXL345_DATA_FORMAT) != 0 ||
+	    write_reg(ADXL345_REG_FIFO_CTL, ADXL345_FIFO_STREAM_16) != 0 ||
+	    write_reg(ADXL345_REG_BW_RATE, ADXL345_BW_RATE) != 0 ||
+	    write_reg(ADXL345_REG_POWER_CTL, ADXL345_MEASURE) != 0) {
+		printk("SPI: write failed\n");
+		return false;
+	}
+
+	if (read_reg(ADXL345_REG_DATA_FORMAT, &format) != 0 ||
+	    read_reg(ADXL345_REG_FIFO_CTL, &fifo) != 0 ||
+	    read_reg(ADXL345_REG_BW_RATE, &rate) != 0 ||
+	    read_reg(ADXL345_REG_POWER_CTL, &power) != 0) {
+		printk("SPI: read-back failed\n");
+		return false;
+	}
+
+	printk("DATA_FORMAT = 0x%02X, FIFO_CTL = 0x%02X, BW_RATE = 0x%02X, POWER_CTL = 0x%02X\n",
+	       format, fifo, rate, power);
+	return (format == ADXL345_DATA_FORMAT) && (fifo == ADXL345_FIFO_STREAM_16) &&
+	       (rate == ADXL345_BW_RATE) && (power == ADXL345_MEASURE);
+}
+
 bool adxl345_init(void)
 {
 	uint8_t devid = 0;
@@ -110,41 +164,6 @@ bool adxl345_init(void)
 	}
 
 	return start_measuring();
-}
-
-/*
- * Start measuring with the rate and range above, through the FIFO. The sensor powers up in standby.
- * Standby first, so the settings change while it is stopped, even if it still runs from an earlier
- * start of the M33. Then read the registers back, to prove that the writes arrived.
- */
-static bool start_measuring(void)
-{
-	uint8_t format = 0;
-	uint8_t fifo = 0;
-	uint8_t rate = 0;
-	uint8_t power = 0;
-
-	if (write_reg(ADXL345_REG_POWER_CTL, 0x00) != 0 ||
-	    write_reg(ADXL345_REG_DATA_FORMAT, ADXL345_DATA_FORMAT) != 0 ||
-	    write_reg(ADXL345_REG_FIFO_CTL, ADXL345_FIFO_STREAM_16) != 0 ||
-	    write_reg(ADXL345_REG_BW_RATE, ADXL345_BW_RATE) != 0 ||
-	    write_reg(ADXL345_REG_POWER_CTL, ADXL345_MEASURE) != 0) {
-		printk("SPI: write failed\n");
-		return false;
-	}
-
-	if (read_reg(ADXL345_REG_DATA_FORMAT, &format) != 0 ||
-	    read_reg(ADXL345_REG_FIFO_CTL, &fifo) != 0 ||
-	    read_reg(ADXL345_REG_BW_RATE, &rate) != 0 ||
-	    read_reg(ADXL345_REG_POWER_CTL, &power) != 0) {
-		printk("SPI: read-back failed\n");
-		return false;
-	}
-
-	printk("DATA_FORMAT = 0x%02X, FIFO_CTL = 0x%02X, BW_RATE = 0x%02X, POWER_CTL = 0x%02X\n",
-	       format, fifo, rate, power);
-	return (format == ADXL345_DATA_FORMAT) && (fifo == ADXL345_FIFO_STREAM_16) &&
-	       (rate == ADXL345_BW_RATE) && (power == ADXL345_MEASURE);
 }
 
 bool adxl345_enable_watermark(void)
