@@ -117,7 +117,7 @@ void sampler_thread(void)
 		uint32_t batch_start_cycles = irq_cycles;
 		uint32_t samples_read_before_batch = samples_read_total;
 
-		/* The Overrun bit first: emptying the FIFO clears it (ADXL345 Rev. G, p. 20). */
+		/* The Overrun bit first: emptying the FIFO clears it. */
 		bool overrun = false;
 		uint8_t fifo_entries = 0;
 

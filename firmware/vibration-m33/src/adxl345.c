@@ -3,21 +3,19 @@
 
 #include "adxl345.h"
 
+/* Page numbers in this file: ADXL345 datasheet Rev. G. */
+
 /*
  * The ADXL345, from my overlay: node "accel" under spi1. Filled in at build time:
  * bus = SPI1's device, chip select = PD2, at most 5 MHz (3.07 MHz in practice, see the overlay).
  * The settings below are not in the device tree:
- * the M33 drives the clock, 8-bit words, MSB first, SPI mode 3 (CPOL = 1, CPHA = 1,
- * ADXL345 Rev. G, p. 14).
+ * the M33 drives the clock, 8-bit words, MSB first, SPI mode 3 (CPOL = 1, CPHA = 1).
  */
 static const struct spi_dt_spec accel = SPI_DT_SPEC_GET(DT_NODELABEL(accel),
 		SPI_OP_MODE_CONTROLLER | SPI_WORD_SET(8) | SPI_TRANSFER_MSB |
 		SPI_MODE_CPOL | SPI_MODE_CPHA);
 
-/*
- * ADXL345 registers and values (ADXL345 Rev. G: SPI p. 14, rates Table 7 p. 13, register map p. 23,
- * registers p. 24-27).
- */
+/* ADXL345 registers and values. */
 #define ADXL345_REG_DEVID	0x00
 #define ADXL345_REG_BW_RATE	0x2C
 #define ADXL345_REG_POWER_CTL	0x2D
@@ -29,11 +27,11 @@ static const struct spi_dt_spec accel = SPI_DT_SPEC_GET(DT_NODELABEL(accel),
 #define ADXL345_REG_FIFO_CTL	0x38	/* FIFO mode and watermark */
 #define ADXL345_REG_FIFO_STATUS	0x39	/* bits 5:0 = samples waiting in the FIFO */
 #define ADXL345_DEVID		0xE5	/* fixed device ID */
-/* BW_RATE (Table 7, p. 13): rate code 1111, 3200 Hz output data rate, 1600 Hz bandwidth. */
+/* BW_RATE: rate code 1111, 3200 Hz output data rate, 1600 Hz bandwidth. */
 #define ADXL345_BW_RATE		0x0F
 #define ADXL345_MEASURE		0x08	/* POWER_CTL bit 3: 1 = measure, 0 = standby */
 /*
- * DATA_FORMAT (p. 27): self-test off, 4-wire SPI (bit 6 = 0; 1 would make SDO unused), interrupts
+ * DATA_FORMAT: self-test off, 4-wire SPI (bit 6 = 0; 1 would make SDO unused), interrupts
  * active high (bit 5 = 0; matches GPIO_ACTIVE_HIGH in my overlay), 10-bit (FULL_RES, bit 3 = 0),
  * right-justified with sign extension (bit 2 = 0), +-4 g (bits 1:0 = 01). +-4 g and not +-2 g:
  * at 3200 Hz the +-2 g mode's lowest bit is always 0 (p. 32), so both give the same 7.8 mg steps,
@@ -42,12 +40,12 @@ static const struct spi_dt_spec accel = SPI_DT_SPEC_GET(DT_NODELABEL(accel),
  */
 #define ADXL345_DATA_FORMAT	0x01
 /*
- * FIFO_CTL (p. 27-28): bits 7:6 = 10, stream mode (the FIFO keeps the newest 32 samples); bits 4:0
- * = 16, the watermark: the watermark interrupt is up while 16 or more samples wait (p. 21).
+ * FIFO_CTL: bits 7:6 = 10, stream mode (the FIFO keeps the newest 32 samples); bits 4:0 = 16, the
+ * watermark: the watermark interrupt is up while 16 or more samples wait.
  */
 #define ADXL345_FIFO_STREAM_16	0x90
 #define ADXL345_WATERMARK	0x02	/* bit 1 in INT_ENABLE, INT_MAP and INT_SOURCE */
-#define ADXL345_OVERRUN		0x01	/* bit 0 in INT_SOURCE: data was lost (p. 20) */
+#define ADXL345_OVERRUN		0x01	/* bit 0 in INT_SOURCE: data was lost */
 #define ADXL345_READ		0x80	/* bit 7 of the first byte: 1 = read, 0 = write */
 #define ADXL345_MULTI		0x40	/* bit 6 of the first byte: 1 = several registers in a row */
 
@@ -83,16 +81,39 @@ static int write_reg(uint8_t reg, uint8_t value)
 }
 
 /*
- * One axis, from its two bytes to raw units. The value is two's complement, low byte first
- * (p. 27): the int16_t cast makes the top bit count as negative, so 0xFF63 is -157, not 65379.
+ * One axis, from its two bytes to raw units. The value is two's complement, low byte first:
+ * the int16_t cast makes the top bit count as negative, so 0xFF63 is -157, not 65379.
  */
 static int16_t to_raw_units(uint8_t low, uint8_t high)
 {
 	return (int16_t)((high << 8) | low);
 }
 
+bool adxl345_init(void)
+{
+	uint8_t devid = 0;
+
+	/* The SPI1 driver's init ran at boot; check that it succeeded. */
+	if (!spi_is_ready_dt(&accel)) {
+		printk("SPI: not ready\n");
+		return false;
+	}
+
+	/* The only real proof that a sensor is there: a transfer "succeeds" even with no wires. */
+	if (read_reg(ADXL345_REG_DEVID, &devid) != 0) {
+		printk("SPI: transfer failed\n");
+		return false;
+	}
+	printk("DEVID = 0x%02X (expected 0x%02X)\n", devid, ADXL345_DEVID);
+	if (devid != ADXL345_DEVID) {
+		return false;
+	}
+
+	return start_measuring();
+}
+
 /*
- * Start measuring with the rate and range above, through the FIFO. The sensor powers up in standby (p. 26).
+ * Start measuring with the rate and range above, through the FIFO. The sensor powers up in standby.
  * Standby first, so the settings change while it is stopped, even if it still runs from an earlier
  * start of the M33. Then read the registers back, to prove that the writes arrived.
  */
@@ -126,29 +147,6 @@ static bool start_measuring(void)
 	       (rate == ADXL345_BW_RATE) && (power == ADXL345_MEASURE);
 }
 
-bool adxl345_init(void)
-{
-	uint8_t devid = 0;
-
-	/* The SPI1 driver's init ran at boot; check that it succeeded. */
-	if (!spi_is_ready_dt(&accel)) {
-		printk("SPI: not ready\n");
-		return false;
-	}
-
-	/* The only real proof that a sensor is there: a transfer "succeeds" even with no wires. */
-	if (read_reg(ADXL345_REG_DEVID, &devid) != 0) {
-		printk("SPI: transfer failed\n");
-		return false;
-	}
-	printk("DEVID = 0x%02X (expected 0x%02X)\n", devid, ADXL345_DEVID);
-	if (devid != ADXL345_DEVID) {
-		return false;
-	}
-
-	return start_measuring();
-}
-
 bool adxl345_enable_watermark(void)
 {
 	/*
@@ -168,7 +166,7 @@ int adxl345_fifo_entries(uint8_t *entries)
 	uint8_t status = 0;
 	int err = read_reg(ADXL345_REG_FIFO_STATUS, &status);
 
-	/* Bits 5:0 = entries; bit 7 is the trigger flag, not used (p. 28). */
+	/* Bits 5:0 = entries; bit 7 is the trigger flag, not used. */
 	*entries = status & 0x3F;
 	return err;
 }
@@ -187,9 +185,9 @@ int adxl345_read_xyz(int16_t *x, int16_t *y, int16_t *z)
 	/*
 	 * The 6 data registers (X, Y, Z, 2 bytes each) in one transfer: byte 1 = read + multi + 0x32,
 	 * then 6 more bytes for the answers. One transfer, so all three axes come from the same
-	 * sample (p. 27). With the FIFO on, each call takes out the oldest waiting sample. CS goes high
-	 * at the end of each transfer, which gives the FIFO the 5 µs it needs before the next read above
-	 * 1.6 MHz SPI (p. 21).
+	 * sample. With the FIFO on, each call takes out the oldest waiting sample. CS goes high at the
+	 * end of each transfer: above 1.6 MHz SPI the FIFO needs CS high between two reads, so that
+	 * 5 µs pass before the next read (p. 21). How long CS stays high is not measured yet.
 	 */
 	uint8_t tx[7] = { ADXL345_READ | ADXL345_MULTI | ADXL345_REG_DATAX0 };
 	uint8_t rx[7];

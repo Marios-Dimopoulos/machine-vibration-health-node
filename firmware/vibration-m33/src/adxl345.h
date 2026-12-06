@@ -6,7 +6,7 @@
 
 /*
  * With DATA_FORMAT = 0x01 (set in adxl345.c): +-4 g, 10-bit, 128 raw units per g typical
- * (ADXL345 Rev. G, p. 3, where a raw unit is called "LSB": 128 LSB/g). Changes with the range.
+ * (the datasheet calls a raw unit "LSB": 128 LSB/g). Changes with the range.
  */
 #define ADXL345_RAW_UNITS_PER_G	128
 
@@ -27,7 +27,8 @@ int adxl345_fifo_entries(uint8_t *entries);
 
 /*
  * Whether samples were lost because the FIFO was full (the Overrun bit). Reading the FIFO clears
- * it (p. 20), so check it before emptying the FIFO. Returns 0 if the SPI transfer ran.
+ * it (ADXL345 Rev. G, p. 20), so check it before emptying the FIFO. Returns 0 if the SPI transfer
+ * ran.
  */
 int adxl345_overrun(bool *overrun);
 
