@@ -108,6 +108,8 @@ static void fft_thread(void *p1, void *p2, void *p3)
 	struct sample_buffer *buf;
 	/* The time of the three FFTs, over every buffer since start-up (timing.c). */
 	struct timing_stats fft_stats;
+	/* Buffers thrown away since start-up because the sampler marked them bad. */
+	uint32_t bad_buffers_total = 0;
 
 	/* No FFT possible: LD3 steady on, as for the other start-up failures, and the thread ends. */
 	if (!fft_setup()) {
@@ -118,6 +120,19 @@ static void fft_thread(void *p1, void *p2, void *p3)
 
 	while (1) {
 		k_msgq_get(&full_q, &buf, K_FOREVER);
+
+		/*
+		 * Samples were lost while this buffer was filled (Overrun, a missed interrupt or a failed
+		 * SPI read). The gap breaks the even spacing the FFT assumes and the measured rate, so its
+		 * spectrum would be wrong: no FFT, just count it and give it back.
+		 */
+		if (buf->bad) {
+			bad_buffers_total++;
+			printk("buffer %c: bad (samples lost), skipped. Bad buffers %u\n",
+			       buf->name, bad_buffers_total);
+			k_msgq_put(&free_q, &buf, K_NO_WAIT);
+			continue;
+		}
 
 		/*
 		 * The real rate of this buffer, measured by the sampler between two watermark interrupts.
@@ -141,8 +156,9 @@ static void fft_thread(void *p1, void *p2, void *p3)
 
 		int fs_tenths_hz = (int)(fs * 10.0f + 0.5f);
 
-		printk("buffer %c: %d.%d Hz, dropped samples %u\n",
-		       buf->name, fs_tenths_hz / 10, fs_tenths_hz % 10, buf->dropped_samples_total);
+		printk("buffer %c: %d.%d Hz, dropped samples %u, bad buffers %u\n",
+		       buf->name, fs_tenths_hz / 10, fs_tenths_hz % 10, buf->dropped_samples_total,
+		       bad_buffers_total);
 		printk("  FFT of 3 axes: %u us (since start-up: avg %u us, max %u us)\n",
 		       k_cyc_to_us_floor32(cycles), fft_avg_max.avg_us, fft_avg_max.max_us);
 		printk("  sample: wake %u us (max %u), read %u us (max %u), store %u us (max %u)\n",
