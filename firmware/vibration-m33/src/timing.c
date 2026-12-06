@@ -16,7 +16,7 @@ void timing_add(struct timing_stats *s, uint32_t cycles)
 	}
 }
 
-struct timing_result timing_result(const struct timing_stats *s)
+struct timing_result timing_summary(const struct timing_stats *s)
 {
 	struct timing_result r = { 0 };
 

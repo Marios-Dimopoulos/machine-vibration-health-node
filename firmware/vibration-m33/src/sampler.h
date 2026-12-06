@@ -10,7 +10,7 @@
 
 /*
  * One buffer of samples, in raw units, one array per axis (the FFT works on one axis at a time).
- * The name, the timing, the sampler's own times and the dropped-sample count travel with the
+ * The name, the rate measurement, the sampler's own times and the loss information travel with the
  * buffer, so no other shared variables are needed.
  */
 struct sample_buffer {
@@ -18,14 +18,20 @@ struct sample_buffer {
 	int16_t x[N_SAMPLES];
 	int16_t y[N_SAMPLES];
 	int16_t z[N_SAMPLES];
-	int64_t start_ms;	/* uptime when the first sample was stored */
-	int64_t end_ms;		/* uptime when the last sample was stored */
-	/* samples thrown away since start-up, because no buffer was free (a running total) */
-	int dropped_samples_total;
 	/*
-	 * How long the sampler spent per stored sample, to judge the CPU load at higher rates:
-	 * wake = from the interrupt handler to the sampler running, read = the SPI read,
-	 * store = the bookkeeping that puts the sample into the buffer.
+	 * The sample rate over this buffer: rate_samples samples arrived in rate_cycles CPU cycles,
+	 * measured between two watermark interrupts (sampler.c). fs = rate_samples / time.
+	 */
+	uint32_t rate_samples;
+	uint32_t rate_cycles;
+	/* true if samples were lost while this buffer was filled: its spectrum would be wrong */
+	bool bad;
+	/* samples thrown away since start-up, because no buffer was free (a running total) */
+	uint32_t dropped_samples_total;
+	/*
+	 * How long the sampler spent while filling this buffer, to judge the CPU load at higher rates:
+	 * wake = from the interrupt handler to the sampler running (once per batch), read = the SPI
+	 * read of one sample, store = the bookkeeping that puts one sample into the buffer.
 	 */
 	struct timing_result wake;
 	struct timing_result read;

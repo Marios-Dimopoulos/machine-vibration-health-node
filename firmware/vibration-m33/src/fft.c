@@ -98,36 +98,37 @@ static void fft_thread(void *p1, void *p2, void *p3)
 {
 	struct sample_buffer *buf;
 	/* The time of the three FFTs, over every buffer since start-up (timing.c). */
-	struct timing_stats fft_time;
+	struct timing_stats fft_stats;
 
 	fft_setup();
-	timing_reset(&fft_time);
+	timing_reset(&fft_stats);
 
 	while (1) {
 		k_msgq_get(&full_q, &buf, K_FOREVER);
 
-		/* The real rate of this buffer: N_SAMPLES samples span N_SAMPLES - 1 intervals. */
-		int ms = (int)(buf->end_ms - buf->start_ms);
-
-		if (ms <= 0) {
+		/*
+		 * The real rate of this buffer, measured by the sampler between two watermark interrupts.
+		 * The guard cannot trigger with N_SAMPLES far above 16; it protects the division.
+		 */
+		if (buf->rate_samples == 0 || buf->rate_cycles == 0) {
 			k_msgq_put(&free_q, &buf, K_NO_WAIT);
 			continue;
 		}
-		float fs = (N_SAMPLES - 1) * 1000.0f / ms;
+		float fs = buf->rate_samples * (float)sys_clock_hw_cycles_per_sec() / buf->rate_cycles;
 
 		/* Time the three FFTs with the CPU's cycle counter (300 MHz). */
-		uint32_t start = k_cycle_get_32();
+		uint32_t fft_start_cycles = k_cycle_get_32();
 		struct peak px = find_peak(buf->x, fs);
 		struct peak py = find_peak(buf->y, fs);
 		struct peak pz = find_peak(buf->z, fs);
-		uint32_t cycles = k_cycle_get_32() - start;
+		uint32_t cycles = k_cycle_get_32() - fft_start_cycles;
 
-		timing_add(&fft_time, cycles);
-		struct timing_result fft_avg_max = timing_result(&fft_time);
+		timing_add(&fft_stats, cycles);
+		struct timing_result fft_avg_max = timing_summary(&fft_stats);
 
 		int fs_tenths_hz = (int)(fs * 10.0f + 0.5f);
 
-		printk("buffer %c: %d.%d Hz, dropped samples %d\n",
+		printk("buffer %c: %d.%d Hz, dropped samples %u\n",
 		       buf->name, fs_tenths_hz / 10, fs_tenths_hz % 10, buf->dropped_samples_total);
 		printk("  FFT of 3 axes: %u us (since start-up: avg %u us, max %u us)\n",
 		       k_cyc_to_us_floor32(cycles), fft_avg_max.avg_us, fft_avg_max.max_us);

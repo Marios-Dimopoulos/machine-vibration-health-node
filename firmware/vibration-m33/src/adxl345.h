@@ -23,13 +23,13 @@ bool adxl345_init(void);
 bool adxl345_enable_watermark(void);
 
 /* How many samples wait in the FIFO (0 to 32). Returns 0 if the SPI transfer ran. */
-int adxl345_fifo_entries(uint8_t *n);
+int adxl345_fifo_entries(uint8_t *entries);
 
 /*
  * Whether samples were lost because the FIFO was full (the Overrun bit). Reading the FIFO clears
  * it (p. 20), so check it before emptying the FIFO. Returns 0 if the SPI transfer ran.
  */
-int adxl345_overrun(bool *lost);
+int adxl345_overrun(bool *overrun);
 
 /*
  * Read one sample, X, Y, Z in raw units: the oldest one waiting in the FIFO.

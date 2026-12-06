@@ -6,7 +6,7 @@
 /*
  * Measuring how long something takes, with the M33's cycle counter (k_cycle_get_32(), 300 cycles
  * per µs). Take a reading before and after, add the difference with timing_add(), and read the
- * average and the worst case with timing_result().
+ * average and the worst case with timing_summary().
  */
 
 /* The times added so far, in CPU cycles. */
@@ -29,6 +29,6 @@ void timing_reset(struct timing_stats *s);
 void timing_add(struct timing_stats *s, uint32_t cycles);
 
 /* The average and the worst case so far, in µs. All 0 if nothing was added. */
-struct timing_result timing_result(const struct timing_stats *s);
+struct timing_result timing_summary(const struct timing_stats *s);
 
 #endif

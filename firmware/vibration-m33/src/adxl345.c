@@ -160,22 +160,22 @@ bool adxl345_enable_watermark(void)
 	return true;
 }
 
-int adxl345_fifo_entries(uint8_t *n)
+int adxl345_fifo_entries(uint8_t *entries)
 {
 	uint8_t status = 0;
 	int err = read_reg(ADXL345_REG_FIFO_STATUS, &status);
 
 	/* Bits 5:0 = entries; bit 7 is the trigger flag, not used (p. 28). */
-	*n = status & 0x3F;
+	*entries = status & 0x3F;
 	return err;
 }
 
-int adxl345_overrun(bool *lost)
+int adxl345_overrun(bool *overrun)
 {
 	uint8_t source = 0;
 	int err = read_reg(ADXL345_REG_INT_SOURCE, &source);
 
-	*lost = (source & ADXL345_OVERRUN) != 0;
+	*overrun = (source & ADXL345_OVERRUN) != 0;
 	return err;
 }
 
