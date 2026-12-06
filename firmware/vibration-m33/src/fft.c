@@ -32,15 +32,24 @@ struct peak {
 
 /*
  * Once, at the start: the FFT's tables for N_SAMPLES, and the Hann weights, 0 at both ends and 1 in
- * the middle, so the two ends of a buffer meet without a jump.
+ * the middle, so the two ends of a buffer meet without a jump. false if the FFT cannot be set up.
  */
-static void fft_setup(void)
+static bool fft_setup(void)
 {
-	arm_rfft_fast_init_f32(&fft, N_SAMPLES);
+	/*
+	 * CMSIS-DSP has tables only for 32, 64, ... 4096 samples. Any other N_SAMPLES gives an error
+	 * here, and without this check every FFT would then run on missing tables and print garbage
+	 * without any warning.
+	 */
+	if (arm_rfft_fast_init_f32(&fft, N_SAMPLES) != ARM_MATH_SUCCESS) {
+		printk("FFT: no tables for N_SAMPLES = %d (must be 32, 64, ... 4096)\n", N_SAMPLES);
+		return false;
+	}
 
 	for (int i = 0; i < N_SAMPLES; i++) {
 		hann[i] = 0.5f * (1.0f - cosf(2.0f * PI * i / N_SAMPLES));
 	}
+	return true;
 }
 
 /*
@@ -100,7 +109,11 @@ static void fft_thread(void *p1, void *p2, void *p3)
 	/* The time of the three FFTs, over every buffer since start-up (timing.c). */
 	struct timing_stats fft_stats;
 
-	fft_setup();
+	/* No FFT possible: LD3 steady on, as for the other start-up failures, and the thread ends. */
+	if (!fft_setup()) {
+		status_led_on();
+		return;
+	}
 	timing_reset(&fft_stats);
 
 	while (1) {
