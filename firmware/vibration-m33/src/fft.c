@@ -17,6 +17,13 @@
  */
 #define N_BINS		(N_SAMPLES / 2)
 
+/*
+ * Peaks reported per axis. After each one, PEAK_SPREAD bins on each side are erased: the Hann
+ * window spreads one frequency over about 2 bins each way, so the next search finds a new peak.
+ */
+#define N_PEAKS		3
+#define PEAK_SPREAD	3
+
 /* The FFT's work arrays: static, so they are not on the thread's 2 KB stack. */
 static arm_rfft_fast_instance_f32 fft;
 static float hann[N_SAMPLES];
@@ -24,7 +31,7 @@ static float fft_in[N_SAMPLES];
 static float fft_out[N_SAMPLES];
 static float magnitude[N_BINS];
 
-/* The strongest frequency of one axis, as whole numbers, since printk cannot print floats. */
+/* One peak of one axis, as whole numbers, since printk cannot print floats. */
 struct peak {
 	int freq_tenths_hz;	/* in tenths of a Hz */
 	int amp_mg;	/* amplitude of that frequency, in milli-g */
@@ -53,12 +60,11 @@ static bool fft_setup(void)
 }
 
 /*
- * One axis of a buffer, from raw units to its strongest frequency. fs is the buffer's measured
- * rate.
+ * One axis of a buffer, from raw units to its N_PEAKS strongest frequencies, strongest first. fs is
+ * the buffer's measured rate.
  */
-static struct peak find_peak(const int16_t *axis, float fs)
+static void find_peaks(const int16_t *axis, float fs, struct peak peaks[N_PEAKS])
 {
-	struct peak p;
 	float mean = 0.0f;
 
 	/* The mean is gravity (and the sensor's offset): removed, or bin 0 would drown the rest. */
@@ -78,28 +84,47 @@ static struct peak find_peak(const int16_t *axis, float fs)
 	/* The size of each bin, sqrt(re^2 + im^2). magnitude[0] mixes bins 0 and N/2: skipped. */
 	arm_cmplx_mag_f32(fft_out, magnitude, N_BINS);
 
-	/* The strongest of bins 1 to N/2 - 1. */
-	float max;
-	uint32_t index;
+	for (int n = 0; n < N_PEAKS; n++) {
+		/* The strongest of bins 1 to N/2 - 1 that is left. */
+		float max;
+		uint32_t index;
 
-	arm_max_f32(&magnitude[1], N_BINS - 1, &max, &index);
-	int bin = index + 1;
+		arm_max_f32(&magnitude[1], N_BINS - 1, &max, &index);
+		int bin = index + 1;
 
-	/*
-	 * Bin size to amplitude: x 2 / N (the FFT's own scale, one side only), x 2 again (the Hann
-	 * window halves the signal on average), then raw units to mg. Exact when the frequency sits on
-	 * a bin; up to about 15 % low when it falls halfway between two bins.
-	 */
-	float amp_raw_units = max * 4.0f / N_SAMPLES;
+		/*
+		 * Bin size to amplitude: x 2 / N (the FFT's own scale, one side only), x 2 again (the
+		 * Hann window halves the signal on average), then raw units to mg. Exact when the
+		 * frequency sits on a bin; up to about 15 % low when it falls halfway between two bins.
+		 */
+		float amp_raw_units = max * 4.0f / N_SAMPLES;
 
-	/* Bin k is the frequency k x fs / N. */
-	p.freq_tenths_hz = (int)(bin * fs / N_SAMPLES * 10.0f + 0.5f);
-	p.amp_mg = (int)(amp_raw_units * 1000.0f / ADXL345_RAW_UNITS_PER_G + 0.5f);
-	return p;
+		/* Bin k is the frequency k x fs / N. */
+		peaks[n].freq_tenths_hz = (int)(bin * fs / N_SAMPLES * 10.0f + 0.5f);
+		peaks[n].amp_mg = (int)(amp_raw_units * 1000.0f / ADXL345_RAW_UNITS_PER_G + 0.5f);
+
+		/* Erase this peak's hill, so the next search finds a different one. */
+		for (int k = bin - PEAK_SPREAD; k <= bin + PEAK_SPREAD; k++) {
+			if (k >= 1 && k < N_BINS) {
+				magnitude[k] = 0.0f;
+			}
+		}
+	}
+}
+
+/* One line per axis: its peaks, strongest first. */
+static void print_peaks(char axis, const struct peak peaks[N_PEAKS])
+{
+	printk("  %c:", axis);
+	for (int n = 0; n < N_PEAKS; n++) {
+		printk(" %4d.%d Hz %3d mg", peaks[n].freq_tenths_hz / 10,
+		       peaks[n].freq_tenths_hz % 10, peaks[n].amp_mg);
+	}
+	printk("\n");
 }
 
 /*
- * The FFT thread: sleeps until a buffer is full, finds the strongest frequency of each
+ * The FFT thread: sleeps until a buffer is full, finds the strongest frequencies of each
  * axis, gives the buffer back. It must give each buffer back before the sampler fills the other
  * one, or samples are lost (counted in dropped_samples_total).
  */
@@ -145,10 +170,12 @@ static void fft_thread(void *p1, void *p2, void *p3)
 		float fs = buf->rate_samples * (float)sys_clock_hw_cycles_per_sec() / buf->rate_cycles;
 
 		/* Time the three FFTs with the CPU's cycle counter (300 MHz). */
+		struct peak px[N_PEAKS], py[N_PEAKS], pz[N_PEAKS];
 		uint32_t fft_start_cycles = k_cycle_get_32();
-		struct peak px = find_peak(buf->x, fs);
-		struct peak py = find_peak(buf->y, fs);
-		struct peak pz = find_peak(buf->z, fs);
+
+		find_peaks(buf->x, fs, px);
+		find_peaks(buf->y, fs, py);
+		find_peaks(buf->z, fs, pz);
 		uint32_t cycles = k_cycle_get_32() - fft_start_cycles;
 
 		timing_add(&fft_stats, cycles);
@@ -164,12 +191,9 @@ static void fft_thread(void *p1, void *p2, void *p3)
 		printk("  sample: wake %u us (max %u), read %u us (max %u), store %u us (max %u)\n",
 		       buf->wake.avg_us, buf->wake.max_us, buf->read.avg_us, buf->read.max_us,
 		       buf->store.avg_us, buf->store.max_us);
-		printk("  X: peak %3d.%d Hz, %4d mg\n",
-		       px.freq_tenths_hz / 10, px.freq_tenths_hz % 10, px.amp_mg);
-		printk("  Y: peak %3d.%d Hz, %4d mg\n",
-		       py.freq_tenths_hz / 10, py.freq_tenths_hz % 10, py.amp_mg);
-		printk("  Z: peak %3d.%d Hz, %4d mg\n",
-		       pz.freq_tenths_hz / 10, pz.freq_tenths_hz % 10, pz.amp_mg);
+		print_peaks('X', px);
+		print_peaks('Y', py);
+		print_peaks('Z', pz);
 		status_led_toggle();
 
 		/* Done: the sampler may fill it again. */

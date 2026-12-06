@@ -25,7 +25,7 @@ Linux loads, starts and stops Zephyr firmware on the M33 with remoteproc, and RP
 Zephyr and Linux (Zephyr's RPMsg sample). My own M33 app, `vibration-m33`, reads the ADXL345's ID
 over SPI1 and runs it through its FIFO: on each watermark interrupt (INT1, 16 samples waiting) it
 empties the FIFO into two alternating buffers, which a second thread takes over: it runs an FFT on
-each axis (CMSIS-DSP) and prints the strongest frequency. A buffer with lost samples is marked bad
+each axis (CMSIS-DSP) and prints its three strongest frequencies. A buffer with lost samples is marked bad
 and skipped. It runs at 3200 Hz, ±4 g, with 2048-sample buffers and no lost samples; the spectrum
 shows small peaks at the rate the M33 reads the FIFO (open item 11). There is no RPMsg in the app
 yet. The
@@ -304,7 +304,7 @@ The app is split by job, in `firmware/vibration-m33/src/`:
 | `status_led.c/.h` | LD3 (PH12): blinks while all is well, steady on after a failure |
 | `adxl345.c/.h` | the sensor over SPI1: registers, ID check, start measuring (empty what an earlier run left in the FIFO, then rate, range, FIFO in stream mode), enable the watermark interrupt, read the Overrun bit, the FIFO's entries and one X/Y/Z sample. The register defines stay private to the `.c` |
 | `sampler.c/.h` | INT1 interrupt and semaphore, the two buffers and their queues, the sampling loop: empties the FIFO on each watermark interrupt, measures the rate between interrupts, marks buffers with lost samples bad |
-| `fft.c` | the FFT thread (`K_THREAD_DEFINE`, priority 5, 2 KB stack): checks at start-up that CMSIS-DSP has tables for `N_SAMPLES`, skips and counts bad buffers, runs an FFT of each axis of every good buffer and prints the strongest frequency |
+| `fft.c` | the FFT thread (`K_THREAD_DEFINE`, priority 5, 2 KB stack): checks at start-up that CMSIS-DSP has tables for `N_SAMPLES`, skips and counts bad buffers, runs an FFT of each axis of every good buffer and prints its three strongest peaks |
 | `timing.c/.h` | measures how long things take with the cycle counter: adds up times, gives the average and the worst case. Used by the sampler and the FFT thread |
 
 - Data: X, Y, Z as signed 16-bit raw units, two's complement, low byte first (p. 27).
@@ -357,7 +357,11 @@ The app is split by job, in `firmware/vibration-m33/src/`:
   dropped samples. The mean of 256 samples moves by about 1 mg at rest, against about ±4 mg for a
   single sample.
 - FFT, per axis: mean removed, Hann window, real FFT (`arm_rfft_fast_f32`), the size of each bin
-  (`arm_cmplx_mag_f32`), the strongest of bins 1 to N/2 - 1 (`arm_max_f32`). Bin k is
+  (`arm_cmplx_mag_f32`), then the three strongest of bins 1 to N/2 - 1 (`arm_max_f32`): after
+  each one, 3 bins on each side are set to 0, since the Hann window spreads one frequency over about
+  2 bins each way and the next search would otherwise find the same peak again. Two real peaks
+  closer than about 5 Hz show as one. With the three searches, the FFT of 3 axes takes 5.03 ms
+  instead of 4.05 ms (2026-12-06); the reason for the extra 1 ms is not checked. Bin k is
   k × fs / N, with fs from the buffer's rate measured between watermark interrupts: at 100 Hz and
   N = 256, 0.396 Hz per bin up to 50.6 Hz (fs / 2); at 3200 Hz and N = 2048, 1.56 Hz per bin up to
   1600 Hz. The amplitude is scaled to mg (× 4 / N for the FFT and the window, then raw units to mg);
