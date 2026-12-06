@@ -126,17 +126,18 @@ void sampler_thread(void)
 			continue;
 		}
 
-		if (woke_by_irq) {
-			timing_add(&wake_stats, awake_cycles - irq_cycles);
-		}
-
 		/*
 		 * Lost samples, or a wake without an interrupt (no valid batch start for the rate): the
-		 * buffer being filled cannot be trusted. With no buffer being filled, a gap falls between
-		 * two buffers and harms neither.
+		 * buffer being filled cannot be trusted. With no buffer being filled, the buffer that starts
+		 * in this batch is bad too (below): its samples come after the gap, but its rate is measured
+		 * from this batch's interrupt, so the lost samples fall inside its time and not its count.
 		 */
 		if ((overrun || !woke_by_irq) && buf != NULL) {
 			buf->bad = true;
+		}
+
+		if (woke_by_irq) {
+			timing_add(&wake_stats, awake_cycles - irq_cycles);
 		}
 
 		/* Empty the FIFO: every waiting sample, oldest first, one 7-byte read each. */
@@ -161,7 +162,7 @@ void sampler_thread(void)
 					continue;
 				}
 				buf_sample_count = 0;
-				buf->bad = !woke_by_irq;
+				buf->bad = overrun || !woke_by_irq;
 				buf_start_cycles = batch_start_cycles;
 				samples_read_before_buf = samples_read_before_batch;
 				timing_reset(&wake_stats);
