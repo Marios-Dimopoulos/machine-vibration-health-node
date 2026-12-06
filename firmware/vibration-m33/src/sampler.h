@@ -5,8 +5,11 @@
 
 #include "timing.h"
 
-/* Samples per buffer, at 100 Hz one buffer every ~2.5 s. Larger when the sample rate goes up. */
-#define N_SAMPLES	256
+/*
+ * Samples per buffer, and the FFT's size: a power of 2 from 32 to 4096 (CMSIS-DSP, checked in
+ * fft.c). At 3200 Hz: one buffer every 0.64 s, bins of 3200 / 2048 = 1.56 Hz.
+ */
+#define N_SAMPLES	2048
 
 /*
  * One buffer of samples, in raw units, one array per axis (the FFT works on one axis at a time).
@@ -24,7 +27,10 @@ struct sample_buffer {
 	 */
 	uint32_t rate_samples;
 	uint32_t rate_cycles;
-	/* true if samples were lost while this buffer was filled: its spectrum would be wrong */
+	/*
+	 * true if the buffer cannot be trusted: samples lost (Overrun), a missed interrupt or a failed
+	 * SPI read while it filled. Its spectrum or its rate would be wrong (sampler.c).
+	 */
 	bool bad;
 	/* samples thrown away since start-up, because no buffer was free (a running total) */
 	uint32_t dropped_samples_total;

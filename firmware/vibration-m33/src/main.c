@@ -19,7 +19,7 @@ int main(void)
 		return 0;
 	}
 
-	/* The sensor (ID, 100 Hz), then the interrupt. Something is wrong: LD3 steady on. */
+	/* The sensor (ID, rate, range), then the interrupt. Something is wrong: LD3 steady on. */
 	if (!adxl345_init() || !sampler_init()) {
 		status_led_on();
 		return 0;

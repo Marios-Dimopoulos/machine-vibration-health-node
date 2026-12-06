@@ -5,14 +5,14 @@
 #include <stdint.h>
 
 /*
- * With DATA_FORMAT = 0x00 (set in adxl345.c): +-2 g, 10-bit, 256 raw units per g typical
- * (ADXL345 Rev. G, p. 3, where a raw unit is called "LSB": 256 LSB/g).
+ * With DATA_FORMAT = 0x01 (set in adxl345.c): +-4 g, 10-bit, 128 raw units per g typical
+ * (ADXL345 Rev. G, p. 3, where a raw unit is called "LSB": 128 LSB/g). Changes with the range.
  */
-#define ADXL345_RAW_UNITS_PER_G	256
+#define ADXL345_RAW_UNITS_PER_G	128
 
 /*
- * Check the SPI bus and the chip's ID, then start measuring at 100 Hz into the FIFO (stream mode,
- * watermark 16). false if any step fails.
+ * Check the SPI bus and the chip's ID, then start measuring into the FIFO (stream mode, watermark
+ * 16; rate and range in adxl345.c). false if any step fails.
  */
 bool adxl345_init(void);
 

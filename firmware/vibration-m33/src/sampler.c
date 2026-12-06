@@ -23,7 +23,7 @@ K_MSGQ_DEFINE(full_q, sizeof(struct sample_buffer *), 2, 4);
 K_MSGQ_DEFINE(free_q, sizeof(struct sample_buffer *), 2, 4);
 
 /*
- * Longest sleep without an interrupt. A watermark comes every 16 samples (160 ms at 100 Hz), so a
+ * Longest sleep without an interrupt. A watermark comes every 16 samples (5 ms at 3200 Hz), so a
  * timeout means a missed interrupt: INT1 then stays high and no new edge comes, until the FIFO is
  * emptied below the watermark. The timeout empties it anyway.
  */

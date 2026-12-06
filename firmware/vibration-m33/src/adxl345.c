@@ -29,15 +29,18 @@ static const struct spi_dt_spec accel = SPI_DT_SPEC_GET(DT_NODELABEL(accel),
 #define ADXL345_REG_FIFO_CTL	0x38	/* FIFO mode and watermark */
 #define ADXL345_REG_FIFO_STATUS	0x39	/* bits 5:0 = samples waiting in the FIFO */
 #define ADXL345_DEVID		0xE5	/* fixed device ID */
-#define ADXL345_RATE_100HZ	0x0A	/* BW_RATE rate code 1010: 100 Hz output data rate */
+/* BW_RATE (Table 7, p. 13): rate code 1111, 3200 Hz output data rate, 1600 Hz bandwidth. */
+#define ADXL345_BW_RATE		0x0F
 #define ADXL345_MEASURE		0x08	/* POWER_CTL bit 3: 1 = measure, 0 = standby */
 /*
- * DATA_FORMAT (p. 27), every bit 0: self-test off, 4-wire SPI (bit 6; 1 would make SDO unused),
- * interrupts active high (bit 5; matches GPIO_ACTIVE_HIGH in my overlay), 10-bit (FULL_RES, bit 3),
- * right-justified with sign extension (bit 2), +-2 g (bits 1:0 = 00). The same as the reset value,
- * but written, so it never depends on what an earlier run left in the sensor.
+ * DATA_FORMAT (p. 27): self-test off, 4-wire SPI (bit 6 = 0; 1 would make SDO unused), interrupts
+ * active high (bit 5 = 0; matches GPIO_ACTIVE_HIGH in my overlay), 10-bit (FULL_RES, bit 3 = 0),
+ * right-justified with sign extension (bit 2 = 0), +-4 g (bits 1:0 = 01). +-4 g and not +-2 g:
+ * at 3200 Hz the +-2 g mode's lowest bit is always 0 (p. 32), so both give the same 7.8 mg steps,
+ * and in +-4 g every bit is real (ADR-0011). Written even where it matches the reset value, so it
+ * never depends on what an earlier run left in the sensor.
  */
-#define ADXL345_DATA_FORMAT	0x00
+#define ADXL345_DATA_FORMAT	0x01
 /*
  * FIFO_CTL (p. 27-28): bits 7:6 = 10, stream mode (the FIFO keeps the newest 32 samples); bits 4:0
  * = 16, the watermark: the watermark interrupt is up while 16 or more samples wait (p. 21).
@@ -89,7 +92,7 @@ static int16_t to_raw_units(uint8_t low, uint8_t high)
 }
 
 /*
- * Start measuring at 100 Hz, +-2 g, through the FIFO. The sensor powers up in standby (p. 26).
+ * Start measuring with the rate and range above, through the FIFO. The sensor powers up in standby (p. 26).
  * Standby first, so the settings change while it is stopped, even if it still runs from an earlier
  * start of the M33. Then read the registers back, to prove that the writes arrived.
  */
@@ -103,7 +106,7 @@ static bool start_measuring(void)
 	if (write_reg(ADXL345_REG_POWER_CTL, 0x00) != 0 ||
 	    write_reg(ADXL345_REG_DATA_FORMAT, ADXL345_DATA_FORMAT) != 0 ||
 	    write_reg(ADXL345_REG_FIFO_CTL, ADXL345_FIFO_STREAM_16) != 0 ||
-	    write_reg(ADXL345_REG_BW_RATE, ADXL345_RATE_100HZ) != 0 ||
+	    write_reg(ADXL345_REG_BW_RATE, ADXL345_BW_RATE) != 0 ||
 	    write_reg(ADXL345_REG_POWER_CTL, ADXL345_MEASURE) != 0) {
 		printk("SPI: write failed\n");
 		return false;
@@ -120,7 +123,7 @@ static bool start_measuring(void)
 	printk("DATA_FORMAT = 0x%02X, FIFO_CTL = 0x%02X, BW_RATE = 0x%02X, POWER_CTL = 0x%02X\n",
 	       format, fifo, rate, power);
 	return (format == ADXL345_DATA_FORMAT) && (fifo == ADXL345_FIFO_STREAM_16) &&
-	       (rate == ADXL345_RATE_100HZ) && (power == ADXL345_MEASURE);
+	       (rate == ADXL345_BW_RATE) && (power == ADXL345_MEASURE);
 }
 
 bool adxl345_init(void)
