@@ -6,7 +6,7 @@ changes a part, that part's section is updated to describe it as it is now (the 
 git). Update this file whenever something in the system changes (a part is built, a decision is made,
 a measurement is taken), and keep the "Status" column honest.
 
-Last updated: 2026-12-01.
+Last updated: 2026-12-06.
 
 ## Summary
 
@@ -23,10 +23,13 @@ Aisler (2026-11-26).
 Phase 3 (sampling and FFT on the M33) is in progress: the Zephyr workspace and toolchain are set up,
 Linux loads, starts and stops Zephyr firmware on the M33 with remoteproc, and RPMsg works between
 Zephyr and Linux (Zephyr's RPMsg sample). My own M33 app, `vibration-m33`, reads the ADXL345's ID
-over SPI1, runs it at 100 Hz, reads every sample on its DATA_READY interrupt (INT1; both INT1 and INT2
-were tested in the earlier wire test) and stores it in two alternating buffers of 256 samples, which
-a second thread takes over: it runs an FFT on each axis (CMSIS-DSP) and prints the strongest
-frequency. There is no RPMsg in the app yet. The breakout is wired to CN12 exactly as on the HAT.
+over SPI1 and runs it through its FIFO: on each watermark interrupt (INT1, 16 samples waiting) it
+empties the FIFO into two alternating buffers, which a second thread takes over: it runs an FFT on
+each axis (CMSIS-DSP) and prints the strongest frequency. A buffer with lost samples is marked bad
+and skipped. It runs at 3200 Hz, ±4 g, with 2048-sample buffers and no lost samples; the spectrum
+shows small peaks at the rate the M33 reads the FIFO (open item 11). There is no RPMsg in the app
+yet. The
+breakout is wired to CN12 exactly as on the HAT.
 
 ## Target architecture (what I am building)
 
@@ -42,7 +45,7 @@ flowchart TB
         end
         subgraph M33["Cortex-M33 (Zephyr)"]
             direction TB
-            SAMP["Sampling (SPI + DMA), FFT"] --> RPMSG["RPMsg"]
+            SAMP["Sampling (SPI, sensor FIFO), FFT"] --> RPMSG["RPMsg"]
         end
         subgraph A35["Cortex-A35 (Linux)"]
             direction TB
@@ -70,7 +73,7 @@ How the parts connect (the Phase column says when each link is built):
 
 | Link | Between | Phase | Notes |
 |---|---|---|---|
-| SPI + DMA | ADXL345 <-> M33 | 3 | via the 40-pin header / HAT cable, fixed sample rate. SPI1 on CN12 pins 19, 21, 23, 24 (see Board facts). SPI and both interrupt pins work on jumper wires; sampling at the sensor's own rate into buffers works at 100 Hz, the test rate. 3200 Hz and DMA not yet (see M33 firmware, open items 7 and 11) |
+| SPI, sensor FIFO | ADXL345 <-> M33 | 3 | via the 40-pin header / HAT cable, fixed sample rate. SPI1 on CN12 pins 19, 21, 23, 24 (see Board facts). SPI and both interrupt pins work on jumper wires. The M33 empties the sensor's FIFO on its watermark interrupt (INT1), no DMA (ADR-0010). Works at 3200 Hz (see M33 firmware, open items 11 and 12) |
 | RPMsg over remoteproc | M33 <-> A35 | 3 | the A35 loads the M33 firmware and receives the FFT spectrum. Loading and RPMsg work with Zephyr's samples; no spectrum yet |
 | Logic analyzer | Pico <-> SPI lines | 3 | verifies equal sample spacing and measures jitter |
 | Power + console | test rig <-> board | 6 | relay and INA219 current sensor in the USB-C VBUS line (5 V DC only, never mains) (ADR-0005); console: the Pi Zero's own UART (GPIO14/15, header pins 8/10) wired to CN2 (ADR-0008) |
@@ -87,7 +90,7 @@ How the parts connect (the Phase column says when each link is built):
 | Linux image `vibration-image` (layer `meta-vibration-node`) | the Linux system on the A35 | 1 | working: boots in 15.0 s, see Linux image |
 | ADXL345 on the DFRobot SEN0032 breakout | vibration sensor | 2, 3 | chosen (ADR-0004); header soldered, continuity checked, regulator output measured. Wired to CN12 with jumper wires as on the HAT, read over SPI1 from the M33 (see M33 firmware, wire test) |
 | HAT (KiCad PCB) | sensor connector, EEPROM, LED, button | 2, 7 | ordered: 3 bare boards at Aisler on 2026-11-26 ("Beautiful Boards": 2 layers, 1.6 mm, 35 µm copper, HASL lead-free, green/white, no stencil), uploaded as the native `kicad-hat.kicad_pcb` of commit `b747750`; delivery date not known yet. Its parts arrived by 2026-11-28 (see Inventory). Production files (Gerbers, job file, Excellon PTH/NPTH drill files) committed in `kicad-hat/production/` for reference. Design finished (ERC and DRC clean). T-shaped 2-layer board (54 x 41 mm) with rounded corners, GND poured on both layers, held by two M2 spacers (bottom corners). Component values are printed next to each part for hand assembly. J3 (test pins) runs along the left edge for the logic analyzer. J2 (sensor cable) follows J1's pin order, not the breakout's: wire it by the signal names printed next to J2. The button has an RC debounce: R4 47 kΩ pull-up, R5 10 kΩ to the switch, C2 100 nF to GND, so short bounces never cross the input's thresholds (1.61 V / 1.05 V, DS14556 Rev 2, p. 117; ADR-0007). Pads enlarged for hand soldering: 2.2 mm round on R1-R5, C1, C2, SW1; oval on U1, J2, D1; J1 and J3 unchanged. The board meets Aisler's limits: copper-to-edge 0.3 mm (the board's tightest is J1's pads at 0.42 mm), copper spacing 0.15 mm (0.25 mm next to J1), via drill 0.3 mm with a 0.2 mm ring (vias 0.7/0.3 mm), PTH ring 0.3 mm (smallest: J1 and J3 at 0.35 mm), silkscreen lines 0.15 mm and text 0.8 mm high (Aisler, "2 Layer 1.6 mm 35 µm HASL Design Rules", updated 2025-07-07, https://community.aisler.net/t/2-layer-1-6-mm-35-m-hasl-design-rules/3735) |
-| Zephyr firmware for the M33 (`firmware/`) | sampling, FFT, RPMsg | 3 | in progress: workspace and toolchain set up, Zephyr's `blinky` sample and my own app `firmware/vibration-m33/` built and running on the M33. Rebuilt step by step from 2026-11-28 to 2026-12-01: it reads the ADXL345's ID over SPI1, starts it at 100 Hz, reads every sample on its DATA_READY interrupt (INT1) and fills two alternating 256-sample buffers; an FFT thread finds the strongest frequency of each axis per buffer (CMSIS-DSP, 0.37 ms for 3 axes with the M33's data cache on, ADR-0009). SPI1 at 3.07 MHz. Measured rate about 101 Hz (126.1 KB code; see M33 firmware). No RPMsg yet |
+| Zephyr firmware for the M33 (`firmware/`) | sampling, FFT, RPMsg | 3 | in progress: workspace and toolchain set up, Zephyr's `blinky` sample and my own app `firmware/vibration-m33/` built and running on the M33. Rebuilt step by step from 2026-11-28: it reads the ADXL345's ID over SPI1, starts it with its FIFO in stream mode, empties the FIFO on each watermark interrupt (INT1) into two alternating buffers, and marks a buffer bad when samples were lost; an FFT thread skips bad buffers and finds the strongest frequency of each axis (CMSIS-DSP, 0.37 ms for 3 axes of 256 samples with the M33's data cache on, ADR-0009). SPI1 at 3.07 MHz. Running at 3200 Hz, ±4 g, 2048-sample buffers (measured 3242 Hz), no lost samples (see M33 firmware). No RPMsg yet |
 | remoteproc + RPMsg | M33 <-> Linux communication | 3 | in progress: remoteproc loads, starts and stops the firmware, and RPMsg carries messages both ways with Zephyr's sample (see M33 firmware). Not used by an own app yet |
 | 5 V fan (Waveshare Fan-4010-5V) | the "machine" being monitored | 3, 7 | received, not used |
 | RAUC A/B updates, dm-verity, watchdog | updates with rollback, read-only rootfs | 5 | planned |
@@ -285,13 +288,12 @@ The ADXL345 breakout on jumper wires to CN12, with the HAT's connections (read f
 - A new overlay or `boards/` file needs a pristine build (`west build -p always`): the build
   directory keeps the file list from its first configuration.
 
-### The app, rebuilt step by step (2026-11-28 to 2026-12-01)
+### The app, rebuilt step by step (from 2026-11-28)
 
 I restarted `vibration-m33` from an empty folder, one step at a time: a line on the M33 console (CN1),
-LD3 blinking, the ADXL345's DEVID (0xE5), then measuring at 100 Hz (`BW_RATE` 0x0A, `POWER_CTL`
-Measure, both read back), then DATA_READY on INT1 (PD13): the interrupt handler only gives a
-semaphore, and a thread reads the six data registers, which clears DATA_READY (p. 19). INT2 is not in
-the rebuilt app yet.
+LD3 blinking, the ADXL345's DEVID (0xE5), measuring at 100 Hz with one DATA_READY interrupt per
+sample, two buffers and the FFT, and then (2026-12-01 to 2026-12-06) the sensor's FIFO with a
+watermark interrupt (ADR-0010) and 3200 Hz. INT2 is not in the rebuilt app.
 
 The app is split by job, in `firmware/vibration-m33/src/`:
 
@@ -300,36 +302,75 @@ The app is split by job, in `firmware/vibration-m33/src/`:
 | `main.c` | start-up only: LD3, then the sensor, then the interrupt; LD3 steady on if a step fails. Then `main` becomes the sampler |
 | `cache.c` | turns the M33's data cache on before any driver starts (`SYS_INIT`, `PRE_KERNEL_1`, ADR-0009) |
 | `status_led.c/.h` | LD3 (PH12): blinks while all is well, steady on after a failure |
-| `adxl345.c/.h` | the sensor over SPI1: registers, ID check, start at 100 Hz, enable DATA_READY, read X/Y/Z. The register defines stay private to the `.c` |
-| `sampler.c/.h` | INT1 interrupt and semaphore, the two buffers and their queues, the sampling loop |
-| `fft.c` | the FFT thread (`K_THREAD_DEFINE`, priority 5, 2 KB stack): an FFT of each axis of every full buffer, prints the strongest frequency |
+| `adxl345.c/.h` | the sensor over SPI1: registers, ID check, start measuring (rate, range, FIFO in stream mode), enable the watermark interrupt, read the Overrun bit, the FIFO's entries and one X/Y/Z sample. The register defines stay private to the `.c` |
+| `sampler.c/.h` | INT1 interrupt and semaphore, the two buffers and their queues, the sampling loop: empties the FIFO on each watermark interrupt, measures the rate between interrupts, marks buffers with lost samples bad |
+| `fft.c` | the FFT thread (`K_THREAD_DEFINE`, priority 5, 2 KB stack): checks at start-up that CMSIS-DSP has tables for `N_SAMPLES`, skips and counts bad buffers, runs an FFT of each axis of every good buffer and prints the strongest frequency |
 | `timing.c/.h` | measures how long things take with the cycle counter: adds up times, gives the average and the worst case. Used by the sampler and the FFT thread |
 
 - Data: X, Y, Z as signed 16-bit raw units, two's complement, low byte first (p. 27).
-  `DATA_FORMAT` is written as 0x00 while the sensor is in standby, and read back: ±2 g, 10-bit,
-  4-wire SPI, interrupts active high (p. 27; also the reset value, p. 23, but written so it never
-  depends on an earlier run). The typical scale is 256 raw units per g (the datasheet calls a raw
-  unit "LSB"), 230 to 282 from chip to chip (p. 3). At rest my sensor reads a total of about
-  1.05 g, inside that spread.
-- Ping-pong buffers: buffers A and B, 256 samples each (`N_SAMPLES`), one array per axis. The
-  sampler (the main thread, priority 0, the higher one) fills one while the FFT thread works on
-  the other. Two message queues pass buffer pointers: `full_q` (sampler to FFT thread) and
-  `free_q` (FFT thread back to sampler), so a buffer is always in one queue or held by one thread.
-  If no buffer is free when a sample arrives, the sample is read but thrown away and counted in
-  `dropped_samples_total`. A sample read after the 100 ms safety timeout (a missed interrupt) is
-  read to lower INT1 but not stored, since it came late.
+  `DATA_FORMAT` is written while the sensor is in standby, and read back: 10-bit, 4-wire SPI,
+  interrupts active high (p. 27). At 100 Hz it was 0x00, ±2 g, 256 raw units per g typical (the
+  datasheet calls a raw unit "LSB"), 230 to 282 from chip to chip (p. 3); at rest my sensor read a
+  total of about 1.05 g, inside that spread. For 3200 Hz it is 0x01, ±4 g, 128 raw units per g
+  (p. 3): at 3200 Hz the ±2 g mode's lowest bit is always 0 (p. 32), so both give 7.8 mg steps,
+  and in ±4 g every bit is real (ADR-0011).
+- Ping-pong buffers: buffers A and B, `N_SAMPLES` each (256 at 100 Hz, 2048 at 3200 Hz), one array
+  per axis. The sampler (the main thread, priority 0, the higher one) fills one while the FFT
+  thread works on the other. Two message queues pass buffer pointers: `full_q` (sampler to FFT
+  thread) and `free_q` (FFT thread back to sampler), so a buffer is always in one queue or held by
+  one thread. If no buffer is free when a sample arrives, the sample is still read from the FIFO
+  but thrown away, and counted in `dropped_samples_total`.
+- FIFO (ADR-0010): stream mode with a watermark of 16 (`FIFO_CTL` 0x90, p. 27-28; the FIFO keeps
+  the newest 32 samples, p. 21), the watermark interrupt on INT1 (`INT_ENABLE`, `INT_MAP` bit 1,
+  p. 26). On each interrupt the sampler reads `INT_SOURCE` first, because reading the data clears
+  its Overrun bit (p. 20, p. 27), then `FIFO_STATUS` (entries, bits 5:0, p. 28), then that many
+  samples, one 7-byte read each; CS goes high between reads, which the FIFO needs above 1.6 MHz SPI
+  (p. 21). A sample that arrives during the reads stays in the FIFO for the next batch. With a
+  watermark every 16 samples, the sampler may be up to 16 sample periods late before the FIFO
+  overruns: 160 ms at 100 Hz, 5 ms at 3200 Hz. A 500 ms safety timeout empties the FIFO if an
+  interrupt was missed (INT1 would otherwise stay high and give no new rising edge).
+- Sample rate per buffer: the watermark interrupt marks the moment the FIFO reached 16 samples.
+  The sampler notes, at each batch's interrupt, the cycle counter and how many samples it had read
+  before it; between two interrupts exactly as many samples arrived as were read in between, so
+  two such notes give `rate_samples` in `rate_cycles`, and the FFT thread computes fs from them.
+  Exact to the interrupts' timing, not to when each sample was read.
+- Bad buffers: a buffer is marked bad when, while it fills, the Overrun bit is set, the sampler
+  woke by its timeout instead of an interrupt, or an SPI read fails; a buffer that starts in a
+  batch with an overrun is bad too, because its rate is measured from that batch's interrupt,
+  before the loss. The FFT thread gives bad buffers back without an FFT and counts them. Tested on
+  the board at 100 Hz (2026-12-06) with a one-off 1 s stall of the sampler: the half-full buffer
+  was reported bad and skipped, the next buffers read 101.2 Hz, no samples dropped.
+- 3200 Hz on the board (2026-12-06), sensor still on the desk, fan off: registers read back as
+  written (`DATA_FORMAT` 0x01, `FIFO_CTL` 0x90, `BW_RATE` 0x0F, `POWER_CTL` 0x08); measured rate
+  3241.7-3242.3 Hz, 1.3 % above 3200, the same ratio as at 100 Hz (101.3 Hz); no dropped samples
+  and no bad buffers in normal running. Per sample: interrupt to sampler 4 µs (max 5), SPI read
+  41 µs (max 45), storing 0 µs (max 6); FFT of 3 axes of 2048 samples 4.05 ms (max 4.06 ms),
+  including the times the sampler interrupts it. Sampling takes about 0.73 ms per batch of 16,
+  every 4.94 ms: about 15 % of the CPU. The first buffer after restarting the firmware is always
+  bad: standby keeps the FIFO's contents (ADXL345 Rev. G, p. 13), so the samples and the Overrun
+  bit of the previous run are still there; switching the FIFO to bypass mode would empty it
+  (p. 21).
 - Result on the board (2026-11-30, before the FFT): A and B alternate every 2516-2518 ms with no
   dropped samples. The mean of 256 samples moves by about 1 mg at rest, against about ±4 mg for a
   single sample.
 - FFT, per axis: mean removed, Hann window, real FFT (`arm_rfft_fast_f32`), the size of each bin
-  (`arm_cmplx_mag_f32`), the strongest of bins 1 to 127 (`arm_max_f32`). Bin k is k × fs / 256,
-  with fs measured from each buffer's own fill time: 0.396 Hz per bin, up to 50.6 Hz (fs / 2). The
-  amplitude is scaled to mg (× 4 / N for the FFT and the window, then raw units to mg); checked on my
-  PC with the same CMSIS-DSP code: a sine of 100 raw units on a bin reads 99.6, up to about 15 % low
-  halfway between two bins. Enabled in `prj.conf` with `CONFIG_FPU`, `CONFIG_FPU_SHARING` (the
-  M33's single-precision FPU, DS14556 Rev 2, p. 5) and `CONFIG_CMSIS_DSP`. The size-independent
-  `arm_rfft_fast_init_f32()` keeps the tables of every FFT size in flash: 125.5 KB of code against
-  48.6 KB with `arm_rfft_fast_init_256_f32()` (both built); kept so that `N_SAMPLES` can change.
+  (`arm_cmplx_mag_f32`), the strongest of bins 1 to N/2 - 1 (`arm_max_f32`). Bin k is
+  k × fs / N, with fs from the buffer's rate measured between watermark interrupts: at 100 Hz and
+  N = 256, 0.396 Hz per bin up to 50.6 Hz (fs / 2); at 3200 Hz and N = 2048, 1.56 Hz per bin up to
+  1600 Hz. The amplitude is scaled to mg (× 4 / N for the FFT and the window, then raw units to mg);
+  checked on my PC with the same CMSIS-DSP code: a sine of 100 raw units on a bin reads 99.6, up to
+  about 15 % low halfway between two bins. Enabled in `prj.conf` with `CONFIG_FPU`,
+  `CONFIG_FPU_SHARING` (the M33's single-precision FPU, DS14556 Rev 2, p. 5) and
+  `CONFIG_CMSIS_DSP`. The size-independent `arm_rfft_fast_init_f32()` keeps the tables of every FFT
+  size in flash (2026-11-30, N = 256: 125.5 KB of code against 48.6 KB with
+  `arm_rfft_fast_init_256_f32()`); kept so that `N_SAMPLES` can change. It accepts only powers of
+  2 from 32 to 4096 (CMSIS-DSP, `arm_rfft_fast_init_f32.c`); the FFT thread checks its result at
+  start-up, prints an error and lights LD3 otherwise.
+- Memory at N = 2048 (build of 2026-12-06): 60.5 KB of RAM (13.9 KB at N = 256), about 26 bytes per
+  sample of `N_SAMPLES`: the two buffers (3 axes × 2 bytes × 2 buffers) and the FFT's float arrays.
+  The code region holds 148.0 KB, of which 24.9 KB is the starting copy of the two buffers (the
+  `datas` section): they are declared with their names `'A'`, `'B'` filled in, so the linker keeps
+  the whole arrays as initialized data.
 - FFT results on the board (2026-11-30): still on the desk, the strongest bin of each axis is about
   1 mg at a random frequency (the noise floor: the noise spreads over all bins). Shaken by hand at
   about 2 Hz: 2.0-2.4 Hz, up to 138 mg. On a running kitchen mixer: sitting loosely, 65-171 mg on
@@ -363,7 +404,9 @@ interrupts per second gave 101 or 102, about 101.4 Hz on average; the fill time 
 the mixer test it read 100.8-101.0 Hz, with no dropped samples (cause not known). The ADXL345 makes
 its rate from its own clock, and its datasheet gives the output data rate range (0.1 to 3200 Hz)
 but no accuracy figure (ADXL345 Rev. G, p. 3). Which of the two clocks is off is not known (see open
-items). The spacing is steady, so a measured rate can be used by the FFT.
+items). The spacing is steady, so a measured rate can be used by the FFT. With the FIFO
+(2026-12-06), measured per buffer between watermark interrupts with the M33's cycle counter:
+101.1-101.3 Hz.
 
 ## Hardware
 
@@ -458,8 +501,10 @@ Observed on the physical board and in ST documentation:
    Pi Zero reads it over I2C. Before buying: check that it is the INA219 chip, that its shunt
    (usually 0.1 Ω) covers up to 3 A at 5 V, and that it runs on the Pi Zero's 3.3 V.
 7. SPI1's DMA on the M33: not tested. Zephyr v4.5.0 does not list DMA as supported for this board,
-   although ST's SPI driver has DMA support (`SPI_DMA_CHANNEL` in `drivers/spi/spi_stm32.c`). To test
-   with the sampling; it does not change the HAT PCB.
+   although ST's SPI driver has DMA support (`SPI_DMA_CHANNEL` in `drivers/spi/spi_stm32.c`). Not
+   needed for sampling at 3200 Hz (ADR-0010); a possible later addition on top of the FIFO. With
+   the data cache on, DMA into DDR would need the cache handled around each transfer. It does not
+   change the HAT PCB.
 8. HAT button (SW1, CN12 pin 18): its function is not defined. Candidates: mark the current
    spectrum as the healthy reference, or acknowledge an alert. To decide in phase 7, together with
    a software debounce (ignore new presses for about 50 ms) as a safety net behind the RC filter.
@@ -467,24 +512,25 @@ Observed on the physical board and in ST documentation:
    `dtoverlay=disable-bt`, its own serial login console off), and check that the Pi's TX, idling
    high at 3.3 V, does not feed current into the board's RX pin while the relay has cut the
    board's power (a series resistor on that line would limit it).
-10. Exact sample rate for the FFT: the ADXL345's DATA_READY arrives about 101.3 to 101.4 times per
-    second of the M33's uptime clock, not 100 (interrupt count and buffer fill time), and 100.8 to
-    101.0 during a vibration test. Not known whether the sensor's clock is fast or the M33's is slow
-    (the M33's clock source is not checked). The FFT's frequency axis needs the real rate: to
-    measure precisely (logic analyzer, phase-3 proofs).
-11. Sampling path at 3200 Hz: how the samples reach RAM is not decided yet (to decide in an ADR).
-    3200 Hz is the rate the fan needs (ADR-0004); the app runs at 100 Hz only while it is built step
-    by step, with one DATA_READY interrupt and one 7-byte read per sample. The options at 3200 Hz:
-    - One interrupt per sample: 3200 interrupts and 3200 reads by the CPU per second.
-    - The ADXL345's 32-sample FIFO with a watermark interrupt (ADXL345 Rev. G, p. 21): for example
-      every 16 samples, 200 interrupts per second, each followed by a burst of 16 reads.
-    - The FIFO plus DMA: the DMA moves each burst, the CPU only starts it and runs the FFT (needs
-      item 7 first).
-    Limits for the burst: each FIFO sample is still its own 7-byte read, with CS high between reads
-    above 1.6 MHz SPI, and the FIFO holds only 10 ms at 3200 Hz (32 samples), so a burst must be read
-    before it overflows (p. 21). Measured for the first option (see M33 firmware): about 45 µs per
-    sample on average (5 + 39 + 1 µs, worst about 75 µs), so about 15 % of the CPU at 3200 Hz, with
-    every sample well inside its 312.5 µs.
+10. Exact sample rate for the FFT: the ADXL345 delivers about 101.1 to 101.4 samples per second of
+    the M33's clocks at 100 Hz, not 100 (interrupt count, buffer fill time, and since the FIFO the
+    rate between watermark interrupts), and 100.8 to 101.0 during a vibration test. Not known
+    whether the sensor's clock is fast or the M33's is slow (the M33's clock source is not checked).
+    The FFT uses the measured rate; to measure independently (logic analyzer, phase-3 proofs).
+11. Peaks at the FIFO read rate (2026-12-06, 3200 Hz, sensor still, fan off): the strongest bin on
+    X is at 202.6, 405.2 or 607.9 Hz in every buffer, multiples of the batch rate (3242 / 16 =
+    202.6 Hz), 2-6 mg; Y and Z are mostly random (noise). With a watermark of 8 (batches at
+    405.3 Hz), X moved to 405.4, 810.7 and 1216.1 Hz and never showed 202.6 or 607.9 again, so the
+    peaks follow the M33's reading, not a real vibration. With a 5 µs wait after each sample read
+    (CS high at least 5 µs, the FIFO's full delay, p. 21), the peaks did not disappear but grew:
+    202.6 Hz on all three axes, Z 9-16 mg. So the FIFO's timing is not the cause; the likely cause
+    is electrical, the SPI activity of each batch disturbing the sensor's measurement (not
+    verified). To check with the logic analyzer on the jumper wires, and again on the HAT.
+12. CS high time between two FIFO reads: not measured. Above 1.6 MHz SPI, CS must stay high long
+    enough for a total delay of 5 µs before the next read (ADXL345 Rev. G, p. 21): at 3.07 MHz the
+    address byte takes 2.6 µs, so CS must be high at least about 2.4 µs. The time between two
+    `adxl345_read_xyz()` calls is a few µs of code plus the SPI driver's set-up; to measure with the
+    logic analyzer.
 
 ## Decisions
 
@@ -505,5 +551,9 @@ ADRs in [decisions/](decisions/), using `decisions/adr-template.md`:
   Pi Zero's own UART in the test rig.
 - [ADR-0009](decisions/0009-m33-data-cache-early-hook.md): turn on the M33's data cache in my own
   early boot hook.
+- [ADR-0010](decisions/0010-adxl345-fifo-watermark-sampling.md): sample at 3200 Hz
+  through the ADXL345's FIFO with a watermark interrupt.
+- [ADR-0011](decisions/0011-adxl345-range-at-3200-hz.md): use the ADXL345's ±4 g,
+  10-bit mode at 3200 Hz.
 
 Decisions expected: boot chain and signing (phase 4), fuses and secure boot lock (end of week 7).

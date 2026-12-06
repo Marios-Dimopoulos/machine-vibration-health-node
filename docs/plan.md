@@ -80,8 +80,9 @@ Schematic and two-layer layout in KiCad: sensor connector, EEPROM, LED, button.
   the end of week 4.
 
 ### 3. Sampling and FFT on the M33 (weeks 3-5) `[~]`
-With the breakout on wires, before the HAT arrives. Zephyr firmware reads the sensor over SPI with DMA
-at a fixed rate, computes the FFT and sends the spectrum to Linux over RPMsg. Linux loads the firmware
+With the breakout on wires, before the HAT arrives. Zephyr firmware reads the sensor over SPI at a
+fixed rate of 3200 Hz, through the sensor's FIFO, computes the FFT and sends the spectrum to Linux
+over RPMsg. Linux loads the firmware
 with remoteproc.
 - Proof: the logic analyzer shows samples at equal intervals, with the jitter measured. The spectrum
   shows a peak at the fan's rotation frequency. I kill the M33 firmware, and Linux detects it and
