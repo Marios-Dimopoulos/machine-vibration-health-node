@@ -1,7 +1,7 @@
 # machine-vibration-health-node
 
 A secure edge vibration monitor for predictive maintenance.
-An M33 core (Zephyr) samples a vibration sensor (ADXL345, SPI + DMA), computes an FFT and
+An M33 core (Zephyr) samples a vibration sensor (ADXL345, SPI with its FIFO), computes an FFT and
 sends the spectrum over RPMsg to Linux. The A35 core (Linux) detects anomalies statistically
 and publishes alerts over MQTT/TLS. Underneath: secure boot, A/B updates with RAUC and rollback,
 a read-only dm-verity rootfs, a custom 2-layer KiCad HAT, and an automated hardware-in-the-loop
@@ -83,23 +83,8 @@ KiCad, Python with pytest and labgrid.
 
 ## Repository layout
 
-machine-vibration-health-node/
-- yocto/          Yocto layer(s), recipes and configuration for the Linux image
-                  (own layer: yocto/layers/meta-vibration-node/, next to the vendor layers)
-- firmware/       west workspace for Zephyr (git-ignored), with my M33 app in
-                  firmware/vibration-m33/ (the only part committed)
-- kicad-hat/      KiCad project of the HAT (schematic, PCB, production files in production/)
-- docs/
-  - captures/     evidence: serial logs, logic analyzer captures, screenshots, measurements
-  - decisions/    all ADRs, plus adr-template.md (written by the user, always follow it)
-  - datasheets/   manuals and datasheets (PDFs git-ignored); README.md is the index
-                  with document ID, revision, source and SHA-256
-  - notes/        the user's learning notes (git-ignored, e.g. yocto-basics.md); README.md
-                  describes the directory
-  - architecture.md   the CURRENT state of the whole system, including open and unverified items
-  - plan.md       the project plan (phases and the proof that ends each one)
-- tools/          helper scripts
-- CLAUDE.md, README.md, .gitignore
+Evidence (serial logs, logic analyzer captures, screenshots, measurements) goes in
+docs/captures/.
 
 Each doc holds only its own subject, no noise:
 - plan.md: goal, phases, proofs, risks. No prices, budgets, shop orders or purchase history.
