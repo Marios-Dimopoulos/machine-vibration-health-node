@@ -74,10 +74,13 @@ I start from the ready-made ST image, then build my own with the ST BSP layer an
 - Done (2026-11-18): `vibration-image` boots from microSD in 15.0 s, logs in
   `captures/boot-time/vibration-image-trimmed_*.log`, stage table in [architecture.md](architecture.md).
 
-### 2. HAT design (weeks 2-4) `[~]`
+### 2. HAT design (weeks 2-4) `[x]`
 Schematic and two-layer layout in KiCad: sensor connector, EEPROM, LED, button.
 - Proof: ERC and DRC with no errors, every connection checked against the datasheets, order placed at
   the end of week 4.
+- Done (2026-12-07): ERC and DRC with no errors, reports in `captures/hat/`; ordered at Aisler on
+  2026-11-26; connections checked against the datasheets and on jumper wires before ordering
+  ([architecture.md](architecture.md)).
 
 ### 3. Sampling and FFT on the M33 (weeks 3-5) `[~]`
 With the breakout on wires, before the HAT arrives. Zephyr firmware reads the sensor over SPI at a
