@@ -615,5 +615,7 @@ ADRs in [decisions/](decisions/), using `decisions/adr-template.md`:
   through the ADXL345's FIFO with a watermark interrupt.
 - [ADR-0011](decisions/0011-adxl345-range-at-3200-hz.md): use the ADXL345's ±4 g,
   10-bit mode at 3200 Hz.
+- [ADR-0012](decisions/0012-rpmsg-resource-table-fresh-reads.md): read the RPMsg resource table
+  fresh from DDR until Linux is ready.
 
 Decisions expected: boot chain and signing (phase 4), fuses and secure boot lock (end of week 7).
