@@ -16,4 +16,5 @@ target_sources(app PRIVATE
 	src/sampler.c
 	src/fft.c
 	src/timing.c
+	src/rpmsg.c
 )
