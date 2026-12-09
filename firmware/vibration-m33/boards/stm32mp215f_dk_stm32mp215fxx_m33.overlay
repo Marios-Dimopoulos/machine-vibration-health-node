@@ -3,6 +3,9 @@
  * Picked up automatically because the file name matches the board.
  */
 
+/* For DT_MEM_ARM_MPU_RAM_NOCACHE, used by the RPMsg shared memory below. */
+#include <zephyr/dt-bindings/memory-attr/memory-attr-arm.h>
+
 &spi1 {
 	/*
 	 * Chip select as a plain GPIO on PD2 (CN12 pin 24), driven by Zephyr's SPI code, instead of
@@ -31,5 +34,38 @@
 		 * writing DATA_FORMAT bit 5 (INT_INVERT) = 0 (p. 27).
 		 */
 		int1-gpios = <&gpiod 13 GPIO_ACTIVE_HIGH>;
+	};
+};
+
+/ {
+	chosen {
+		/* The memory both cores use for RPMsg: the rings and the message slots. */
+		zephyr,ipc_shm = &ipc_shmem;
+		/* The doorbell: the IPCC mailbox, already enabled in the board file. */
+		zephyr,ipc = &mailbox;
+	};
+
+	/*
+	 * The same 1 MB block that Linux reserves, read from its device tree on the board
+	 * (/sys/firmware/devicetree/base/reserved-memory/): ipc-shmem-1, vdev0vring0, vdev0vring1 and
+	 * vdev0buffer, back to back from 0x81200000 to 0x81300000. If the two sides disagree on
+	 * this address, Linux and the M33 look for the rings in different places.
+	 */
+	ipc_shmem: memory2@81200000 {
+		/*
+		 * "zephyr,memory-region" first: its binding is the one that allows zephyr,memory-attr
+		 * (plain "mmio-sram" rejects it at build time). It also needs a region name, which shows
+		 * up as an empty region in the build's memory report.
+		 */
+		compatible = "zephyr,memory-region", "mmio-sram";
+		reg = <0x81200000 DT_SIZE_M(1)>;
+		zephyr,memory-region = "IPC_SHM";
+		/*
+		 * Not cached on the M33. My app turns the DCACHE on (cache.c), and the DCACHE caches what
+		 * the MPU marks cacheable (RM0506 Rev 2, p. 760). This block is in none of Zephyr's MPU
+		 * regions, and Zephyr has no cache flush/invalidate on this chip, so a cached copy could
+		 * hide what Linux writes. This gives the block its own MPU region, non-cacheable.
+		 */
+		zephyr,memory-attr = <DT_MEM_ARM_MPU_RAM_NOCACHE>;
 	};
 };
