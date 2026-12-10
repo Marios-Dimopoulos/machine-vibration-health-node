@@ -24,8 +24,8 @@ Why the changes are made: see the ADRs in [docs/decisions/](../../../docs/decisi
 | `recipes-apps/vibration-hello/` | my first program, a C program that prints the board's hostname, machine and kernel |
 | `recipes-bsp/u-boot/u-boot-stm32mp_%.bbappend` + `u-boot-stm32mp/fragment-bootdelay.cfg` | U-Boot without the autoboot delay (`CONFIG_BOOTDELAY=0`) |
 | `recipes-bsp/u-boot/stm32mp-extlinux.bbappend` | `extlinux.conf` with one entry, no splash and no initrd, so U-Boot shows no menu (ADR-0001) |
-| `recipes-kernel/linux/linux-stm32mp_%.bbappend` | adds my kernel configuration fragment and device tree patch to ST's kernel |
-| `recipes-kernel/linux/linux-stm32mp/fragment-vibration-drop.cfg` | switches off the kernel drivers for hardware the node does not use (ADR-0002) |
+| `recipes-kernel/linux/linux-stm32mp_%.bbappend` | adds my kernel configuration fragment and device tree patch to ST's kernel, and the `rpmsg_char` alias for my M33's channel (ADR-0013) |
+| `recipes-kernel/linux/linux-stm32mp/fragment-vibration-drop.cfg` | switches off the kernel drivers for hardware the node does not use (ADR-0002), and the RPMsg control interface (ADR-0013) |
 | `recipes-kernel/linux/linux-stm32mp/0001-stm32mp215f-dk-disable-unused-hardware.patch` | disables that hardware in the board device tree (ADR-0003) |
 | `recipes-core/base-files/base-files_%.bbappend` | fixed hostname `vibration-node` |
 
