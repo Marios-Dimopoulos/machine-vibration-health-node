@@ -5,8 +5,9 @@
 #include "status_led.h"
 
 /*
- * Start-up only: check each part in order, then become the sampler. The FFT thread
- * (fft.c) starts by itself at boot and waits for full buffers.
+ * Start-up only: check each part in order, then become the sampler. The FFT thread (fft.c) and
+ * the link to Linux (linux_link.c) start by themselves at boot: the FFT thread waits for full
+ * buffers, the link waits for Linux.
  */
 int main(void)
 {
