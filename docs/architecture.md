@@ -6,7 +6,7 @@ changes a part, that part's section is updated to describe it as it is now (the 
 git). Update this file whenever something in the system changes (a part is built, a decision is made,
 a measurement is taken), and keep the "Status" column honest.
 
-Last updated: 2026-12-09.
+Last updated: 2026-12-10.
 
 ## Summary
 
@@ -29,8 +29,9 @@ empties the FIFO into two alternating buffers, which a second thread takes over:
 each axis (CMSIS-DSP) and prints its three strongest frequencies. A buffer with lost samples is marked bad
 and skipped. It runs at 3200 Hz, ±4 g, with 2048-sample buffers and no lost samples; the spectrum
 shows small peaks at the rate the M33 reads the FIFO (open item 11). The app carries a resource
-table, so Linux sets up RPMsg (rings and slots in the shared memory) when it loads it; the app does
-not open a channel yet. The breakout is wired to CN12 exactly as on the HAT.
+table, so Linux sets up RPMsg (rings and slots in the shared memory) when it loads it; a link
+thread connects to those rings and opens the channel `rpmsg-raw`, which Linux turns into
+`/dev/rpmsg0`. No message is sent on it yet. The breakout is wired to CN12 exactly as on the HAT.
 
 ## Target architecture (what I am building)
 
@@ -75,7 +76,7 @@ How the parts connect (the Phase column says when each link is built):
 | Link | Between | Phase | Notes |
 |---|---|---|---|
 | SPI, sensor FIFO | ADXL345 <-> M33 | 3 | via the 40-pin header / HAT cable, fixed sample rate. SPI1 on CN12 pins 19, 21, 23, 24 (see Board facts). SPI and both interrupt pins work on jumper wires. The M33 empties the sensor's FIFO on its watermark interrupt (INT1), no DMA (ADR-0010). Works at 3200 Hz (see M33 firmware, open items 11 and 12) |
-| RPMsg over remoteproc | M33 <-> A35 | 3 | the A35 loads the M33 firmware and receives the FFT spectrum. Loading and RPMsg work with Zephyr's samples; for my app Linux sets up RPMsg, but no channel and no spectrum yet |
+| RPMsg over remoteproc | M33 <-> A35 | 3 | the A35 loads the M33 firmware and receives the FFT spectrum. Loading and RPMsg work with Zephyr's samples; my app opens the channel `rpmsg-raw` (`/dev/rpmsg0` on Linux), no messages and no spectrum yet |
 | Logic analyzer | Pico <-> SPI lines | 3 | verifies equal sample spacing and measures jitter |
 | Power + console | test rig <-> board | 6 | relay and INA219 current sensor in the USB-C VBUS line (5 V DC only, never mains) (ADR-0005); console: the Pi Zero's own UART (GPIO14/15, header pins 8/10) wired to CN2 (ADR-0008) |
 | 40-pin header | board <-> HAT | 2, 7 | HAT: sensor connector, EEPROM, LED, button. The HAT covers only pins 17-30 of CN12 (7 rows of 2), the other pins stay free (ADR-0006) |
@@ -91,9 +92,9 @@ How the parts connect (the Phase column says when each link is built):
 | Linux image `vibration-image` (layer `meta-vibration-node`) | the Linux system on the A35 | 1 | working: boots in 15.0 s, see Linux image |
 | ADXL345 on the DFRobot SEN0032 breakout | vibration sensor | 2, 3 | chosen (ADR-0004); header soldered, continuity checked, regulator output measured. Wired to CN12 with jumper wires as on the HAT, read over SPI1 from the M33 (see M33 firmware, wire test) |
 | HAT (KiCad PCB) | sensor connector, EEPROM, LED, button | 2, 7 | ordered: 3 bare boards at Aisler on 2026-11-26 ("Beautiful Boards": 2 layers, 1.6 mm, 35 µm copper, HASL lead-free, green/white, no stencil), uploaded as the native `kicad-hat.kicad_pcb` of commit `b747750`; delivery date not known yet. Its parts arrived by 2026-11-28 (see Inventory). Production files (Gerbers, job file, Excellon PTH/NPTH drill files) committed in `kicad-hat/production/` for reference. Design finished: ERC with no errors or warnings; DRC with no errors, no unconnected pads and 34 warnings, all cosmetic or intentional (11 footprints differ from KiCad's library because I enlarged their pads, 17 silkscreen lines touch pads, 6 run into the board edge at J1; the fab trims silkscreen in both cases). Reports of 2026-12-07 in `docs/captures/hat/`, from the same files as the ordered commit `b747750`. T-shaped 2-layer board (54 x 41 mm) with rounded corners, GND poured on both layers, held by two M2 spacers (bottom corners). Component values are printed next to each part for hand assembly. J3 (test pins) runs along the left edge for the logic analyzer. J2 (sensor cable) follows J1's pin order, not the breakout's: wire it by the signal names printed next to J2. The button has an RC debounce: R4 47 kΩ pull-up, R5 10 kΩ to the switch, C2 100 nF to GND, so short bounces never cross the input's thresholds (1.61 V / 1.05 V, DS14556 Rev 2, p. 117; ADR-0007). Pads enlarged for hand soldering: 2.2 mm round on R1-R5, C1, C2, SW1; oval on U1, J2, D1; J1 and J3 unchanged. The board meets Aisler's limits: copper-to-edge 0.3 mm (the board's tightest is J1's pads at 0.42 mm), copper spacing 0.15 mm (0.25 mm next to J1), via drill 0.3 mm with a 0.2 mm ring (vias 0.7/0.3 mm), PTH ring 0.3 mm (smallest: J1 and J3 at 0.35 mm), silkscreen lines 0.15 mm and text 0.8 mm high (Aisler, "2 Layer 1.6 mm 35 µm HASL Design Rules", updated 2025-07-07, https://community.aisler.net/t/2-layer-1-6-mm-35-m-hasl-design-rules/3735) |
-| Zephyr firmware for the M33 (`firmware/`) | sampling, FFT, RPMsg | 3 | in progress: workspace and toolchain set up, Zephyr's `blinky` sample and my own app `firmware/vibration-m33/` built and running on the M33. Rebuilt step by step from 2026-11-28: it reads the ADXL345's ID over SPI1, starts it with its FIFO in stream mode, empties the FIFO on each watermark interrupt (INT1) into two alternating buffers, and marks a buffer bad when samples were lost; an FFT thread skips bad buffers and finds the strongest frequency of each axis (CMSIS-DSP, 0.37 ms for 3 axes of 256 samples with the M33's data cache on, ADR-0009). SPI1 at 3.07 MHz. Running at 3200 Hz, ±4 g, 2048-sample buffers (measured 3242 Hz), no lost samples (see M33 firmware). RPMsg prepared (shared memory and doorbell in the overlay, OpenAMP and a resource table in the build), no channel yet |
-| remoteproc + RPMsg | M33 <-> Linux communication | 3 | in progress: remoteproc loads, starts and stops the firmware, and RPMsg carries messages both ways with Zephyr's sample (see M33 firmware). My app has a resource table and Linux sets up RPMsg for it; it opens no channel yet |
-| 5 V fan (Waveshare Fan-4010-5V) | the "machine" being monitored | 3, 7 | received, not used |
+| Zephyr firmware for the M33 (`firmware/`) | sampling, FFT, RPMsg | 3 | in progress: workspace and toolchain set up, Zephyr's `blinky` sample and my own app `firmware/vibration-m33/` built and running on the M33. Rebuilt step by step from 2026-11-28: it reads the ADXL345's ID over SPI1, starts it with its FIFO in stream mode, empties the FIFO on each watermark interrupt (INT1) into two alternating buffers, and marks a buffer bad when samples were lost; an FFT thread skips bad buffers and finds the strongest frequency of each axis (CMSIS-DSP, 0.37 ms for 3 axes of 256 samples with the M33's data cache on, ADR-0009). SPI1 at 3.07 MHz. Running at 3200 Hz, ±4 g, 2048-sample buffers (measured 3242 Hz), no lost samples (see M33 firmware). RPMsg: it connects to the rings Linux prepares and opens the channel `rpmsg-raw` (see RPMsg in my app); no messages yet |
+| remoteproc + RPMsg | M33 <-> Linux communication | 3 | in progress: remoteproc loads, starts and stops the firmware, and RPMsg carries messages both ways with Zephyr's sample (see M33 firmware). My app opens the channel `rpmsg-raw`, which Linux turns into `/dev/rpmsg0` (`rpmsg_char` loaded by an alias in my image, without the control interface, ADR-0013); no messages on it yet |
+| 5 V fan (Waveshare Fan-4010-5V) | the "machine" being monitored | 3, 7 | in use: the sensor is glued to its body (UHU universal glue, more added on 2026-12-07); the fan runs so far were made before the glue had cured, so none is recorded as the final mount |
 | RAUC A/B updates, dm-verity, watchdog | updates with rollback, read-only rootfs | 5 | planned |
 | Test rig (Pi Zero 2 W, labgrid, pytest, relay, INA219, Pico; console on the Pi Zero's UART) | automatic verification on the real board | 6 | planned |
 | Detection daemon | statistical anomaly detection, MQTT/TLS alerts | 7 | planned |
@@ -135,7 +136,11 @@ layer `meta-vibration-node` (`yocto/layers/meta-vibration-node/`). MACHINE `stm3
 - Kernel configuration fragment `fragment-vibration-drop.cfg`: camera, display, touchscreen,
   backlight, framebuffer, audio, Wi-Fi, Bluetooth, USB and its charger detection, debug tracing, UIO,
   PCI, network filesystems, virtualization, huge pages, other vendors' SD controllers, quotas and
-  JFFS2 switched off (ADR-0002). 17 modules loaded at boot (70 before), 1702 built-in options (2065).
+  JFFS2 switched off (ADR-0002), and the RPMsg control interface `rpmsg_ctrl` (ADR-0013). 17
+  modules loaded at boot (70 before), 1702 built-in options (2065).
+- The kernel recipe's `.bbappend` also ships the alias `alias rpmsg:rpmsg-raw rpmsg_char` with the
+  module, in `/usr/lib/modprobe.d/rpmsg_char.conf` (`KERNEL_MODULE_PROBECONF` and
+  `module_conf_rpmsg_char`, Yocto's `kernel-module-split.bbclass`; ADR-0013).
 - Device tree patch `0001-stm32mp215f-dk-disable-unused-hardware.patch`: the nodes for that hardware
   are `disabled`, I2C2 included (ADR-0003).
 
@@ -249,7 +254,9 @@ a test overlay `firmware/test-overlays/rpmsg-mp215f-dk.overlay` (git-ignored): `
 `0x81200000`, 1 MB; `zephyr,ipc` = the IPCC mailbox (`0x40490000`, Zephyr driver
 `ipm_stm32_ipcc`). The `.elf` carries a `.resource_table` section (88 bytes); 59 KB code, 18 KB data.
 - Linux side, all in `vibration-image`: `CONFIG_RPMSG=y`, `CONFIG_RPMSG_NS=y`, `CONFIG_RPMSG_VIRTIO=m`
-  (`virtio_rpmsg_bus.ko`), `CONFIG_RPMSG_TTY=m` (`rpmsg_tty.ko`), plus `rpmsg_client_sample.ko`.
+  (`virtio_rpmsg_bus.ko`), `CONFIG_RPMSG_TTY=m` (`rpmsg_tty.ko`), `CONFIG_RPMSG_CHAR=m`
+  (`rpmsg_char.ko`), plus `rpmsg_client_sample.ko`. `CONFIG_RPMSG_CTRL` is off since 2026-12-10
+  (see below).
   udev loads them when the M33 announces its channels.
 - `rpmsg-client-sample` channel: Linux's test module loaded by itself and exchanged 100 messages with
   the M33 (`incoming msg 1` to `100`, `goodbye!`).
@@ -273,14 +280,17 @@ and Zephyr in `firmware/`):
   Linux's address for a channel from the first message Linux sends on it (`rpmsg_virtio.c`), so
   Linux has to write first. Not yet seen on the board.
 
-`/dev/rpmsgN` for my own channel (checked 2026-12-07 and 2026-12-08): `CONFIG_RPMSG_CHAR=m`, and
-`rpmsg_char.ko` is on the card (`modinfo rpmsg_char`, kernel 6.6.129). Its driver accepts channels
-named `rpmsg-raw` (id table in `drivers/rpmsg/rpmsg_char.c`), but the module only has the alias
-`rpmsg:rpmsg_chrdev` (no `MODULE_DEVICE_TABLE`), so udev would not load it when a `rpmsg-raw` channel
-appears. One line in `/etc/modprobe.d/rpmsg.conf` adds the missing alias:
-`alias rpmsg:rpmsg-raw rpmsg_char`. Before it, `modprobe -n -v rpmsg:rpmsg-raw` gave `not found`;
-after it, `insmod /lib/modules/6.6.129/kernel/drivers/rpmsg/rpmsg_char.ko`. The file is on the card
-only, not in the image yet (see open items).
+`/dev/rpmsgN` for my own channel: `rpmsg_char`'s driver accepts channels named `rpmsg-raw` (id
+table in `drivers/rpmsg/rpmsg_char.c`), but the module only has the alias `rpmsg:rpmsg_chrdev` (no
+`MODULE_DEVICE_TABLE`), so udev cannot load it for a `rpmsg-raw` channel: `modprobe -n -v
+rpmsg:rpmsg-raw` gave `not found` (2026-12-08). With ST's kernel configuration it was loaded anyway,
+as a dependency of `rpmsg_ctrl`, the driver of the control device `/dev/rpmsg_ctrl0` that
+`virtio_rpmsg_bus` creates: with no alias file, `/dev/rpmsg0` appeared and `lsmod` showed
+`rpmsg_char ... 1 rpmsg_ctrl` (2026-12-10). Since 2026-12-10 my kernel is built without
+`rpmsg_ctrl` and loads `rpmsg_char` by an explicit alias in `/usr/lib/modprobe.d/rpmsg_char.conf`
+(ADR-0013). Checked on the board with the new image: the file holds the alias, `modinfo
+rpmsg_ctrl` gives `not found`, `/dev/rpmsg0` appears and `/dev/rpmsg_ctrl0` does not, and `lsmod`
+shows only `rpmsg_char` and `virtio_rpmsg_bus`.
 
 RPMsg in my app (from 2026-12-08):
 - Overlay: `zephyr,ipc_shm` = the node `ipc_shmem: memory2@81200000` (1 MB, the same block Linux
@@ -295,15 +305,31 @@ RPMsg in my app (from 2026-12-08):
   up the rings), `CONFIG_OPENAMP_RSC_TABLE`, 8 slots per direction, a 1 KB heap (OpenAMP's libmetal
   allocates with `k_malloc`). `CONFIG_IPM_STM32_IPCC=y` comes by itself, because the device tree
   has an enabled IPCC node.
-- The `.elf` carries a `.resource_table` section of 88 bytes at `0x80124510`, in the code region.
-  The code grew by 0.7 KB to 148.8 KB, since nothing calls OpenAMP yet.
+- The `.elf` carries a `.resource_table` section of 88 bytes in the code region (at `0x8012622c`
+  in the build of 2026-12-10; the address moves when the code changes).
 - With the overlay alone (2026-12-09, fan on), the sampling ran as before: 3235 Hz, no dropped
   samples, no bad buffers, FFT of 3 axes 5.02 ms.
 - On the board (2026-12-09), with the `prj.conf` lines: dmesg no longer logs `no resource table
   found for this firmware`, but `assigned reserved memory node vdev0buffer@812fa000`, `registered
   virtio0 (type 7)` (type 7 is RPMsg, `VIRTIO_ID_RPMSG` in Linux's `virtio_ids.h`) and
-  `virtio_rpmsg_bus virtio0: rpmsg host is online`. No channel is announced, so there is no
-  `/dev/rpmsgN`.
+  `virtio_rpmsg_bus virtio0: rpmsg host is online`. No channel was announced at that point.
+- `src/linux_link.c` (from 2026-12-09), its own thread at priority 6, the lowest of mine, with a
+  2 KB stack: it describes the shared memory and the resource table to libmetal and enables the
+  IPCC doorbell; waits until Linux writes `DRIVER_OK` into the table's status byte, throwing away
+  the cached copy of the table before each read (ADR-0012); creates OpenAMP's virtio device and its
+  two rings at the addresses Linux wrote into the table (ring 0 M33 → Linux, ring 1 Linux → M33),
+  with RPMsg on top; opens the endpoint `rpmsg-raw` with any free address; then, on each doorbell,
+  lets OpenAMP read ring 1. A message that arrives at the endpoint is only printed for now.
+- On the board (2026-12-10): the M33 prints `RPMsg: ready` and `door rpmsg-raw open at 0x400`
+  (OpenAMP gives the first free address above the 1024 reserved ones, `RPMSG_RESERVED_ADDRESSES`
+  in `rpmsg.h`), dmesg logs `creating channel rpmsg-raw addr 0x400`, and `/dev/rpmsg0` appears.
+  Linux and the M33 start in parallel, and the M33 has seen both orders: `DRIVER_OK` already set
+  at its first read (status `0x07`), and once only `ACKNOWLEDGE` (`0x01`), with `DRIVER_OK` 30 ms
+  later by the M33's count (dmesg: `rpmsg host is online` 67 ms after `remote processor m33 is now
+  up`). The "after N ms" the M33 prints includes the time spent printing to the console, so it is
+  only approximate. Sampling unchanged: 3243-3245 Hz, no dropped samples, no bad buffers. No
+  message has been sent on the channel yet.
+- Build of 2026-12-10: 152.6 KB in the code region, 62.8 KB of RAM.
 
 ### SPI1 from the M33 (wire test, 2026-11-26)
 
@@ -343,7 +369,8 @@ The ADXL345 breakout on jumper wires to CN12, with the HAT's connections (read f
 I restarted `vibration-m33` from an empty folder, one step at a time: a line on the M33 console (CN1),
 LD3 blinking, the ADXL345's DEVID (0xE5), measuring at 100 Hz with one DATA_READY interrupt per
 sample, two buffers and the FFT, and then (2026-12-01 to 2026-12-06) the sensor's FIFO with a
-watermark interrupt (ADR-0010) and 3200 Hz. INT2 is not in the rebuilt app.
+watermark interrupt (ADR-0010) and 3200 Hz, and from 2026-12-08 RPMsg with Linux. INT2 is not in
+the rebuilt app.
 
 The app is split by job, in `firmware/vibration-m33/src/`:
 
@@ -356,6 +383,7 @@ The app is split by job, in `firmware/vibration-m33/src/`:
 | `sampler.c/.h` | INT1 interrupt and semaphore, the two buffers and their queues, the sampling loop: empties the FIFO on each watermark interrupt, measures the rate between interrupts, marks buffers with lost samples bad |
 | `fft.c` | the FFT thread (`K_THREAD_DEFINE`, priority 5, 2 KB stack): checks at start-up that CMSIS-DSP has tables for `N_SAMPLES`, skips and counts bad buffers, runs an FFT of each axis of every good buffer and prints its three strongest peaks |
 | `timing.c/.h` | measures how long things take with the cycle counter: adds up times, gives the average and the worst case. Used by the sampler and the FFT thread |
+| `linux_link.c` | the link to Linux over RPMsg, in its own thread (priority 6, 2 KB stack): waits for Linux, connects OpenAMP to the rings, opens the endpoint `rpmsg-raw` and wakes OpenAMP on each doorbell (see RPMsg in my app) |
 
 - Data: X, Y, Z as signed 16-bit raw units, two's complement, low byte first (p. 27).
   `DATA_FORMAT` is written while the sensor is in standby, and read back: 10-bit, 4-wire SPI,
@@ -411,10 +439,13 @@ The app is split by job, in `firmware/vibration-m33/src/`:
   each one, 3 bins on each side are set to 0, since the Hann window spreads one frequency over about
   2 bins each way and the next search would otherwise find the same peak again. Two real peaks
   closer than about 5 Hz show as one. With the three searches, the FFT of 3 axes takes 5.03 ms
-  instead of 4.05 ms (2026-12-06); the reason for the extra 1 ms is not checked. Bin k is
-  k × fs / N, with fs from the buffer's rate measured between watermark interrupts: at 100 Hz and
-  N = 256, 0.396 Hz per bin up to 50.6 Hz (fs / 2); at 3200 Hz and N = 2048, 1.56 Hz per bin up to
-  1600 Hz. The amplitude is scaled to mg (× 4 / N for the FFT and the window, then raw units to mg);
+  instead of 4.05 ms (2026-12-06); the reason for the extra 1 ms is not checked. Later builds that
+  changed only other files moved it again: 5.02 ms (2026-12-09, overlay), 5.20 ms (2026-12-09,
+  RPMsg thread), 4.21 ms (2026-12-10, endpoint). The FFT's own code did not change, so the cause
+  lies outside it; where the code lands in memory, through the cache, is suspected, not checked.
+  Bin k is k × fs / N, with fs from the buffer's rate measured between watermark interrupts: at
+  100 Hz and N = 256, 0.396 Hz per bin up to 50.6 Hz (fs / 2); at 3200 Hz and N = 2048, 1.56 Hz per
+  bin up to 1600 Hz. The amplitude is scaled to mg (× 4 / N for the FFT and the window, then raw units to mg);
   checked on my PC with the same CMSIS-DSP code: a sine of 100 raw units on a bin reads 99.6, up to
   about 15 % low halfway between two bins. Enabled in `prj.conf` with `CONFIG_FPU`,
   `CONFIG_FPU_SHARING` (the M33's single-precision FPU, DS14556 Rev 2, p. 5) and
@@ -588,9 +619,6 @@ Observed on the physical board and in ST documentation:
     address byte takes 2.6 µs, so CS must be high at least about 2.4 µs. The time between two
     `adxl345_read_xyz()` calls is a few µs of code plus the SPI driver's set-up; to measure with the
     logic analyzer.
-13. The modprobe alias `alias rpmsg:rpmsg-raw rpmsg_char` exists only in `/etc/modprobe.d/rpmsg.conf`
-    on the current card, written by hand; the next flash loses it. To add to `vibration-image` in my
-    Yocto layer.
 
 ## Decisions
 
