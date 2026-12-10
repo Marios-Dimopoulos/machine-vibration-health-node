@@ -617,5 +617,7 @@ ADRs in [decisions/](decisions/), using `decisions/adr-template.md`:
   10-bit mode at 3200 Hz.
 - [ADR-0012](decisions/0012-rpmsg-resource-table-fresh-reads.md): read the RPMsg resource table
   fresh from DDR until Linux is ready.
+- [ADR-0013](decisions/0013-rpmsg-no-control-interface.md): remove the RPMsg control interface
+  from the kernel and load `rpmsg_char` by an explicit alias.
 
 Decisions expected: boot chain and signing (phase 4), fuses and secure boot lock (end of week 7).
