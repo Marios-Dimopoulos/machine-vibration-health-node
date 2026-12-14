@@ -1,3 +1,5 @@
+#include <string.h>
+
 #include <zephyr/kernel.h>
 #include <zephyr/device.h>
 #include <zephyr/drivers/ipm.h>
@@ -201,14 +203,43 @@ static struct rpmsg_device *create_rpmsg_device(void)
 }
 
 /*
- * Called by OpenAMP for each message that arrives at my endpoint (my door). For now it only shows
- * that something arrived; the reply comes in the next step. The parameter list is OpenAMP's
- * (rpmsg_ept_cb); this_endpoint is the same object as my global endpoint.
+ * Is this message the command "start"? A message is bytes and a length, not a C string: there is
+ * no '\0' at the end, so strcmp() would read past it. echo sends "start\n", so a trailing newline
+ * is accepted too.
+ */
+static bool is_start_command(const char *data, size_t len)
+{
+	if (len == 6 && data[5] == '\n') {
+		len = 5;
+	}
+	return len == 5 && memcmp(data, "start", 5) == 0;
+}
+
+/*
+ * Called by OpenAMP for each message that arrives at my endpoint (my door). Before it calls me,
+ * OpenAMP has stored the sender's address (src) as my endpoint's destination if it was still
+ * unknown, so a reply goes back to it. The parameter list is OpenAMP's (rpmsg_ept_cb);
+ * this_endpoint is the same object as my global endpoint.
  */
 static int endpoint_received(struct rpmsg_endpoint *this_endpoint, void *data, size_t len,
 			     uint32_t src, void *priv)
 {
-	printk("RPMsg: %u bytes from 0x%x\n", (unsigned int)len, src);
+	/* With a newline, so "cat /dev/rpmsg0" prints it on its own line. */
+	static const char reply[] = "hello\n";
+	int ret;
+
+	if (!is_start_command(data, len)) {
+		printk("RPMsg: unknown message, %u bytes from 0x%x\n", (unsigned int)len, src);
+		return RPMSG_SUCCESS;
+	}
+
+	/* sizeof - 1: the reply's bytes without the C string's '\0'. */
+	ret = rpmsg_send(this_endpoint, reply, sizeof(reply) - 1);
+	if (ret < 0) {
+		printk("RPMsg: reply to 0x%x failed (%d)\n", src, ret);
+	} else {
+		printk("RPMsg: start from 0x%x, replied hello\n", src);
+	}
 	return RPMSG_SUCCESS;
 }
 
