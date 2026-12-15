@@ -1,6 +1,6 @@
 # ADR-0015: Start and stop the spectrum stream from Linux, and send it from the FFT thread
 
-**Status:** Accepted
+**Status:** Superseded by ADR-0017
 **Date:** 2026-12-15
 **Phase:** 3
 
