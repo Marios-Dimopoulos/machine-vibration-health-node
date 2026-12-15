@@ -660,5 +660,7 @@ ADRs in [decisions/](decisions/), using `decisions/adr-template.md`:
   from the kernel and load `rpmsg_char` by an explicit alias.
 - [ADR-0014](decisions/0014-rpmsg-spectrum-message-format.md): send the full spectrum over RPMsg
   in labelled messages, with an information message first.
+- [ADR-0015](decisions/0015-rpmsg-start-stop-fft-thread-sends.md): start and stop the spectrum
+  stream from Linux, and send it from the FFT thread.
 
 Decisions expected: boot chain and signing (phase 4), fuses and secure boot lock (end of week 7).
