@@ -28,7 +28,7 @@ over SPI1 and runs it through its FIFO: on each watermark interrupt (INT1, 16 sa
 empties the FIFO into two alternating buffers, which a second thread takes over: it runs an FFT on
 each axis (CMSIS-DSP) and prints its three strongest frequencies. A buffer with lost samples is marked bad
 and skipped. It runs at 3200 Hz, ±4 g, with 2048-sample buffers and no lost samples; the spectrum
-shows small peaks at the rate the M33 reads the FIFO (open item 11). The app carries a resource
+shows small peaks at the rate the M33 reads the FIFO (open item 10). The app carries a resource
 table, so Linux sets up RPMsg (rings and slots in the shared memory) when it loads it; a link
 thread connects to those rings and opens the channel `rpmsg-raw`, which Linux turns into
 `/dev/rpmsg0`. Messages go both ways: Linux writes `start`, the M33 replies `hello`. The spectrum
@@ -78,7 +78,7 @@ How the parts connect (the Phase column says when each link is built):
 
 | Link | Between | Phase | Notes |
 |---|---|---|---|
-| SPI, sensor FIFO | ADXL345 <-> M33 | 3 | via the 40-pin header / HAT cable, fixed sample rate. SPI1 on CN12 pins 19, 21, 23, 24 (see Board facts). SPI and both interrupt pins work on jumper wires. The M33 empties the sensor's FIFO on its watermark interrupt (INT1), no DMA (ADR-0010). Works at 3200 Hz (see M33 firmware, open items 11 and 12) |
+| SPI, sensor FIFO | ADXL345 <-> M33 | 3 | via the 40-pin header / HAT cable, fixed sample rate. SPI1 on CN12 pins 19, 21, 23, 24 (see Board facts). SPI and both interrupt pins work on jumper wires. The M33 empties the sensor's FIFO on its watermark interrupt (INT1), no DMA (ADR-0010). Works at 3200 Hz (see M33 firmware, open items 10 and 11) |
 | RPMsg over remoteproc | M33 <-> A35 | 3 | the A35 loads the M33 firmware and receives the FFT spectrum. Loading and RPMsg work with Zephyr's samples; my app opens the channel `rpmsg-raw` (`/dev/rpmsg0` on Linux) and answers `start` with `hello`; no spectrum yet, its format and sending decided (ADR-0014, ADR-0015) |
 | Logic analyzer | Pico <-> SPI lines | 3 | verifies equal sample spacing and measures jitter |
 | Power + console | test rig <-> board | 6 | relay and INA219 current sensor in the USB-C VBUS line (5 V DC only, never mains) (ADR-0005); console: the Pi Zero's own UART (GPIO14/15, header pins 8/10) wired to CN2 (ADR-0008) |
@@ -100,7 +100,7 @@ How the parts connect (the Phase column says when each link is built):
 | 5 V fan (Waveshare Fan-4010-5V) | the "machine" being monitored | 3, 7 | in use: the sensor is glued to its body (UHU universal glue, more added on 2026-12-07). The glue had cured by 2026-12-14; the fan runs so far were made before that, and no run on the cured mount is recorded yet |
 | RAUC A/B updates, dm-verity, watchdog | updates with rollback, read-only rootfs | 5 | planned |
 | Test rig (Pi Zero 2 W, labgrid, pytest, relay, INA219, Pico; console on the Pi Zero's UART) | automatic verification on the real board | 6 | planned |
-| Detection daemon | statistical anomaly detection, MQTT/TLS alerts | 7 | planned |
+| Detection daemon | statistical anomaly detection, MQTT/TLS alerts | 7 | planned. The HAT's button and LED belong to it (ADR-0016): a long press (about 3 s) trains on the healthy fan for a fixed time, then it detects, and at boot it detects at once if a model is saved; the LED shows the state with blink patterns |
 
 Status legend: `planned` (not started), `in progress`, `working` (proof recorded in `captures/`),
 `blocked`.
@@ -612,19 +612,16 @@ Observed on the physical board and in ST documentation:
    needed for sampling at 3200 Hz (ADR-0010); a possible later addition on top of the FIFO. With
    the data cache on, DMA into DDR would need the cache handled around each transfer. It does not
    change the HAT PCB.
-8. HAT button (SW1, CN12 pin 18): its function is not defined. Candidates: mark the current
-   spectrum as the healthy reference, or acknowledge an alert. To decide in phase 7, together with
-   a software debounce (ignore new presses for about 50 ms) as a safety net behind the RC filter.
-9. Test rig console (ADR-0008), before phase 6: configure the Pi Zero (PL011 on GPIO14/15 with
+8. Test rig console (ADR-0008), before phase 6: configure the Pi Zero (PL011 on GPIO14/15 with
    `dtoverlay=disable-bt`, its own serial login console off), and check that the Pi's TX, idling
    high at 3.3 V, does not feed current into the board's RX pin while the relay has cut the
    board's power (a series resistor on that line would limit it).
-10. Exact sample rate for the FFT: the ADXL345 delivers about 101.1 to 101.4 samples per second of
+9. Exact sample rate for the FFT: the ADXL345 delivers about 101.1 to 101.4 samples per second of
     the M33's clocks at 100 Hz, not 100 (interrupt count, buffer fill time, and since the FIFO the
     rate between watermark interrupts), and 100.8 to 101.0 during a vibration test. Not known
     whether the sensor's clock is fast or the M33's is slow (the M33's clock source is not checked).
     The FFT uses the measured rate; to measure independently (logic analyzer, phase-3 proofs).
-11. Peaks at the FIFO read rate (2026-12-06, 3200 Hz, sensor still, fan off): the strongest bin on
+10. Peaks at the FIFO read rate (2026-12-06, 3200 Hz, sensor still, fan off): the strongest bin on
     X is at 202.6, 405.2 or 607.9 Hz in every buffer, multiples of the batch rate (3242 / 16 =
     202.6 Hz), 2-6 mg; Y and Z are mostly random (noise). With a watermark of 8 (batches at
     405.3 Hz), X moved to 405.4, 810.7 and 1216.1 Hz and never showed 202.6 or 607.9 again, so the
@@ -633,7 +630,7 @@ Observed on the physical board and in ST documentation:
     202.6 Hz on all three axes, Z 9-16 mg. So the FIFO's timing is not the cause; the likely cause
     is electrical, the SPI activity of each batch disturbing the sensor's measurement (not
     verified). To check with the logic analyzer on the jumper wires, and again on the HAT.
-12. CS high time between two FIFO reads: not measured. Above 1.6 MHz SPI, CS must stay high long
+11. CS high time between two FIFO reads: not measured. Above 1.6 MHz SPI, CS must stay high long
     enough for a total delay of 5 µs before the next read (ADXL345 Rev. G, p. 21): at 3.07 MHz the
     address byte takes 2.6 µs, so CS must be high at least about 2.4 µs. The time between two
     `adxl345_read_xyz()` calls is a few µs of code plus the SPI driver's set-up; to measure with the
@@ -670,5 +667,7 @@ ADRs in [decisions/](decisions/), using `decisions/adr-template.md`:
   in labelled messages, with an information message first.
 - [ADR-0015](decisions/0015-rpmsg-start-stop-fft-thread-sends.md): start and stop the spectrum
   stream from Linux, and send it from the FFT thread.
+- [ADR-0016](decisions/0016-hat-button-long-press-trains-led-patterns.md): train with a long press
+  of the HAT button, and show the state with LED patterns.
 
 Decisions expected: boot chain and signing (phase 4), fuses and secure boot lock (end of week 7).
