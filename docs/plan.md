@@ -30,9 +30,9 @@ Board constraints that shape the plan (STM32MP215F-DK):
 
 ## System hardware
 
-**Vibration sensor.** ADXL345 on a breakout, bolted onto the fan (not onto the HAT, otherwise it
-measures the board) and connected to the HAT with a short SPI cable. Criteria: SPI, a sample rate of
-at least a few kHz, an internal FIFO, available as a breakout.
+**Vibration sensor.** ADXL345 on a breakout, fixed rigidly onto the fan (not onto the HAT,
+otherwise it measures the board) and connected to the HAT with a short SPI cable. Criteria: SPI, a
+sample rate of at least a few kHz, an internal FIFO, available as a breakout.
 
 **Fan.** A 5 V fan is the monitored machine. The sensor is fixed rigidly on its body. Before the
 detection is written, the spectrum with and without tape on a blade is compared, to confirm the

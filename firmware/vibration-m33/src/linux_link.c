@@ -224,7 +224,7 @@ static bool is_start_command(const char *data, size_t len)
 static int endpoint_received(struct rpmsg_endpoint *this_endpoint, void *data, size_t len,
 			     uint32_t src, void *priv)
 {
-	/* With a newline, so "cat /dev/rpmsg0" prints it on its own line. */
+	/* With a newline, so the reply prints on its own line in a terminal. */
 	static const char reply[] = "hello\n";
 	int ret;
 

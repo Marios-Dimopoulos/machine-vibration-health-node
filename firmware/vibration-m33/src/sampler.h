@@ -7,7 +7,8 @@
 
 /*
  * Samples per buffer, and the FFT's size: a power of 2 from 32 to 4096 (CMSIS-DSP, checked in
- * fft.c). At 3200 Hz: one buffer every 0.64 s, bins of 3200 / 2048 = 1.56 Hz.
+ * fft.c). At 3200 Hz: one buffer every 0.64 s, bins of 3200 / 2048 = 1.56 Hz. The sensor runs a
+ * little fast (about 3243 Hz measured), so in practice 0.63 s and 1.58 Hz.
  */
 #define N_SAMPLES	2048
 
