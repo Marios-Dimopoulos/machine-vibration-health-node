@@ -658,5 +658,7 @@ ADRs in [decisions/](decisions/), using `decisions/adr-template.md`:
   fresh from DDR until Linux is ready.
 - [ADR-0013](decisions/0013-rpmsg-no-control-interface.md): remove the RPMsg control interface
   from the kernel and load `rpmsg_char` by an explicit alias.
+- [ADR-0014](decisions/0014-rpmsg-spectrum-message-format.md): send the full spectrum over RPMsg
+  in labelled messages, with an information message first.
 
 Decisions expected: boot chain and signing (phase 4), fuses and secure boot lock (end of week 7).
