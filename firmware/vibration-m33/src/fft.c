@@ -3,6 +3,7 @@
 #include <arm_math.h>
 
 #include "adxl345.h"
+#include "linux_link.h"
 #include "sampler.h"
 #include "status_led.h"
 #include "timing.h"
@@ -196,8 +197,16 @@ static void fft_thread(void *p1, void *p2, void *p3)
 		print_peaks('Z', pz);
 		status_led_toggle();
 
-		/* Done: the sampler may fill it again. */
+		/* Done: the sampler may fill it again. Given back before sending (ADR-0017). */
 		k_msgq_put(&free_q, &buf, K_NO_WAIT);
+
+		/*
+		 * If the A35 requested a spectrum: atomic_clear() sets the flag back to 0 and returns
+		 * its old value in one step, so taking the request can never erase a newer one.
+		 */
+		if (atomic_clear(&requested_spectrum)) {
+			printk("  spectrum requested (sending comes in step 3)\n");
+		}
 	}
 }
 

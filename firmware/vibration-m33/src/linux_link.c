@@ -12,6 +12,8 @@
 
 #include <stm32mp2xx_ll_dcache.h>
 
+#include "linux_link.h"
+
 /*
  * The link to Linux (RPMsg), on the M33's side. In its own thread, this file sets up the shared
  * memory, the IPCC doorbell and OpenAMP on the rings Linux prepared, opens my endpoint "rpmsg-raw",
@@ -50,6 +52,9 @@ static struct rpmsg_device *rpmsg_dev;
 
 /* My endpoint (my door). OpenAMP keeps a pointer to it, so it must live for the whole program. */
 static struct rpmsg_endpoint endpoint;
+
+/* Declared in linux_link.h for the FFT thread. Starts at 0: no spectrum requested. */
+atomic_t requested_spectrum = ATOMIC_INIT(0);
 
 /* Given by the doorbell interrupt, taken by the link thread. */
 static K_SEM_DEFINE(doorbell_sem, 0, 1);
@@ -203,43 +208,36 @@ static struct rpmsg_device *create_rpmsg_device(void)
 }
 
 /*
- * Is this message the command "start"? A message is bytes and a length, not a C string: there is
- * no '\0' at the end, so strcmp() would read past it. echo sends "start\n", so a trailing newline
+ * Is this message the command "next"? A message is bytes and a length, not a C string: there is
+ * no '\0' at the end, so strcmp() would read past it. echo sends "next\n", so a trailing newline
  * is accepted too.
  */
-static bool is_start_command(const char *data, size_t len)
+static bool is_next_command(const char *data, size_t len)
 {
-	if (len == 6 && data[5] == '\n') {
-		len = 5;
+	if (len == 5 && data[4] == '\n') {
+		len = 4;
 	}
-	return len == 5 && memcmp(data, "start", 5) == 0;
+	return len == 4 && memcmp(data, "next", 4) == 0;
 }
 
 /*
  * Called by OpenAMP for each message that arrives at my endpoint (my door). Before it calls me,
  * OpenAMP has stored the sender's address (src) as my endpoint's destination if it was still
- * unknown, so a reply goes back to it. The parameter list is OpenAMP's (rpmsg_ept_cb);
+ * unknown, so the spectra go back to it. The parameter list is OpenAMP's (rpmsg_ept_cb);
  * this_endpoint is the same object as my global endpoint.
+ *
+ * "next" only raises the request: the FFT thread sends the spectrum after its next FFT
+ * (ADR-0017). Nothing is sent from here.
  */
 static int endpoint_received(struct rpmsg_endpoint *this_endpoint, void *data, size_t len,
 			     uint32_t src, void *priv)
 {
-	/* With a newline, so the reply prints on its own line in a terminal. */
-	static const char reply[] = "hello\n";
-	int ret;
-
-	if (!is_start_command(data, len)) {
+	if (!is_next_command(data, len)) {
 		printk("RPMsg: unknown message, %u bytes from 0x%x\n", (unsigned int)len, src);
 		return RPMSG_SUCCESS;
 	}
 
-	/* sizeof - 1: the reply's bytes without the C string's '\0'. */
-	ret = rpmsg_send(this_endpoint, reply, sizeof(reply) - 1);
-	if (ret < 0) {
-		printk("RPMsg: reply to 0x%x failed (%d)\n", src, ret);
-	} else {
-		printk("RPMsg: start from 0x%x, replied hello\n", src);
-	}
+	atomic_set(&requested_spectrum, 1);
 	return RPMSG_SUCCESS;
 }
 
