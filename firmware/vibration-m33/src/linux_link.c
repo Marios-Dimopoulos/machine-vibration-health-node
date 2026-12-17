@@ -17,7 +17,8 @@
 /*
  * The link to Linux (RPMsg), on the M33's side. In its own thread, this file sets up the shared
  * memory, the IPCC doorbell and OpenAMP on the rings Linux prepared, opens my endpoint "rpmsg-raw",
- * then wakes OpenAMP each time Linux rings. The set-up follows Zephyr's sample
+ * then wakes OpenAMP each time Linux rings, and turns Linux's "next" into a spectrum request for
+ * the FFT thread (ADR-0017). The set-up follows Zephyr's sample
  * samples/subsys/ipc/openamp_rsc_table (v4.5.0), plus a wait for Linux that keeps the resource
  * table fresh in the data cache (ADR-0012).
  */

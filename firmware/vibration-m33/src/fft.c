@@ -126,8 +126,9 @@ static void print_peaks(char axis, const struct peak peaks[N_PEAKS])
 
 /*
  * The FFT thread: sleeps until a buffer is full, finds the strongest frequencies of each
- * axis, gives the buffer back. It must give each buffer back before the sampler fills the other
- * one, or samples are lost (counted in dropped_samples_total).
+ * axis, gives the buffer back, then takes Linux's spectrum request if there is one. It must give
+ * each buffer back before the sampler fills the other one, or samples are lost (counted in
+ * dropped_samples_total).
  */
 static void fft_thread(void *p1, void *p2, void *p3)
 {
