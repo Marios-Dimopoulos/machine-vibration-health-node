@@ -99,7 +99,7 @@ How the parts connect (the Phase column says when each link is built):
 | HAT (KiCad PCB) | sensor connector, EEPROM, LED, button | 2, 7 | ordered: 3 bare boards at Aisler on 2026-11-26 ("Beautiful Boards": 2 layers, 1.6 mm, 35 µm copper, HASL lead-free, green/white, no stencil), uploaded as the native `kicad-hat.kicad_pcb` of commit `b747750`; delivery date not known yet. Its parts arrived by 2026-11-28 (see Inventory). Production files (Gerbers, job file, Excellon PTH/NPTH drill files) committed in `kicad-hat/production/` for reference. Design finished: ERC with no errors or warnings; DRC with no errors, no unconnected pads and 34 warnings, all cosmetic or intentional (11 footprints differ from KiCad's library because I enlarged their pads, 17 silkscreen lines touch pads, 6 run into the board edge at J1; the fab trims silkscreen in both cases). Reports of 2026-12-07 in `docs/captures/hat/`, from the same files as the ordered commit `b747750`. T-shaped 2-layer board (54 x 41 mm) with rounded corners, GND poured on both layers, held by two M2 spacers (bottom corners). Component values are printed next to each part for hand assembly. J3 (test pins) runs along the left edge for the logic analyzer. J2 (sensor cable) follows J1's pin order, not the breakout's: wire it by the signal names printed next to J2. The button has an RC debounce: R4 47 kΩ pull-up, R5 10 kΩ to the switch, C2 100 nF to GND, so short bounces never cross the input's thresholds (1.61 V / 1.05 V, DS14556 Rev 2, p. 117; ADR-0007). Pads enlarged for hand soldering: 2.2 mm round on R1-R5, C1, C2, SW1; oval on U1, J2, D1; J1 and J3 unchanged. The board meets Aisler's limits: copper-to-edge 0.3 mm (the board's tightest is J1's pads at 0.42 mm), copper spacing 0.15 mm (0.25 mm next to J1), via drill 0.3 mm with a 0.2 mm ring (vias 0.7/0.3 mm), PTH ring 0.3 mm (smallest: J1 and J3 at 0.35 mm), silkscreen lines 0.15 mm and text 0.8 mm high (Aisler, "2 Layer 1.6 mm 35 µm HASL Design Rules", updated 2025-07-07, https://community.aisler.net/t/2-layer-1-6-mm-35-m-hasl-design-rules/3735) |
 | Zephyr firmware for the M33 (`firmware/`) | sampling, FFT, RPMsg | 3 | in progress: workspace and toolchain set up, Zephyr's `blinky` sample and my own app `firmware/vibration-m33/` built and running on the M33. Rebuilt step by step from 2026-11-28: it reads the ADXL345's ID over SPI1, starts it with its FIFO in stream mode, empties the FIFO on each watermark interrupt (INT1) into two alternating buffers, and marks a buffer bad when samples were lost; an FFT thread skips bad buffers and finds the three strongest frequencies of each axis (CMSIS-DSP, 4.2-5.2 ms for 3 axes of 2048 samples with the M33's data cache on, ADR-0009). SPI1 at 3.07 MHz. Running at 3200 Hz, ±4 g, 2048-sample buffers (measured 3235-3247 Hz over the runs so far), no lost samples (see M33 firmware). RPMsg: it connects to the rings Linux prepares, opens the channel `rpmsg-raw` and takes Linux's `next` requests (see RPMsg in my app); no spectrum sent yet, its format and sending decided (ADR-0014, ADR-0017) |
 | remoteproc + RPMsg | M33 <-> Linux communication | 3 | in progress: remoteproc loads, starts and stops the firmware, and RPMsg carries messages both ways with Zephyr's sample (see M33 firmware). My app opens the channel `rpmsg-raw`, which Linux turns into `/dev/rpmsg0` (`rpmsg_char` loaded by an alias in my image, without the control interface, ADR-0013); messages went both ways (`start` → `hello`, 2026-12-14), and Linux's `next` now raises a spectrum request; no spectrum sent yet, its format and sending decided (ADR-0014, ADR-0017) |
-| 5 V fan (Waveshare Fan-4010-5V) | the "machine" being monitored | 3, 7 | in use: the sensor is glued to its body (UHU universal glue, more added on 2026-12-07). The glue had cured by 2026-12-14; the fan runs so far were made before that, and no run on the cured mount is recorded yet |
+| 5 V fan (Waveshare Fan-4010-5V) | the "machine" being monitored | 3, 7 | in use: the sensor is glued to its body (UHU universal glue, more added on 2026-12-07). The glue had cured by 2026-12-14. First run on the cured mount (2026-12-17, sampling at 3235-3237 Hz): the strongest peak on X and Y is 88.5 Hz in every buffer (Y 135-140 mg, X 22-25 mg), probably the rotation frequency (about 5300 rpm); Z shows 797.8-799.4 Hz, about 9 x 88.6 Hz, the blade-pass frequency of the 9 blades, and 355.5 Hz (about 4x) and 1064.8 Hz (about 12x). Observations only: the speed is not checked independently (Waveshare does not publish it). A drifting low peak is not explained (open item 12) |
 | RAUC A/B updates, dm-verity, watchdog | updates with rollback, read-only rootfs | 5 | planned |
 | Test rig (Pi Zero 2 W, labgrid, pytest, relay, INA219, Pico; console on the Pi Zero's UART) | automatic verification on the real board | 6 | planned |
 | Detection daemon | statistical anomaly detection, MQTT/TLS alerts | 7 | planned. The HAT's button and LED belong to it (ADR-0016): a long press (about 3 s) trains on the healthy fan for a fixed time, then it detects, and at boot it detects at once if a model is saved; the LED shows the state with blink patterns. It asks the M33 for each spectrum with `next` (ADR-0017), not with the `start` and `stop` that ADR-0016 assumed |
@@ -310,8 +310,8 @@ RPMsg in my app (from 2026-12-08):
   up the rings), `CONFIG_OPENAMP_RSC_TABLE`, 8 slots per direction, a 1 KB heap (OpenAMP's libmetal
   allocates with `k_malloc`). `CONFIG_IPM_STM32_IPCC=y` comes by itself, because the device tree
   has an enabled IPCC node.
-- The `.elf` carries a `.resource_table` section of 88 bytes in the code region (at `0x801262fc`
-  in the build of 2026-12-17; the address moves when the code changes).
+- The `.elf` carries a `.resource_table` section of 88 bytes in the code region (at `0x801263fc`
+  in the build of 2026-12-17 with the whole spectrum; the address moves when the code changes).
 - With the overlay alone (2026-12-09, fan on), the sampling ran as before: 3235 Hz, no dropped
   samples, no bad buffers, FFT of 3 axes 5.02 ms.
 - On the board (2026-12-09), with the `prj.conf` lines: dmesg no longer logs `no resource table
@@ -356,7 +356,8 @@ RPMsg in my app (from 2026-12-08):
   Every message starts with an 8-byte header: a spectrum number and a part number. Step 1, the
   request, works on the board (2026-12-17): after `next`, the FFT thread prints `spectrum
   requested` once after its next FFT, however many `next` arrived in between; `start` is reported
-  as an unknown message; nothing is sent to Linux yet.
+  as an unknown message; nothing is sent to Linux yet. Step 2, the whole spectrum (2026-12-17):
+  the FFT thread keeps `spectrum_mg`, 3 × 1025 floats (see FFT below); nothing is sent yet.
 - Messages queue on Linux even while no program has `/dev/rpmsg0` open (read in ST's kernel 6.6,
   confirmed on the board 2026-12-15). For each message, `rpmsg_char` copies it into a newly
   allocated kernel buffer at the end of the endpoint's queue, with no limit on the queue's length,
@@ -367,7 +368,7 @@ RPMsg in my app (from 2026-12-08):
   stays: `rpmsg-raw` uses the channel's default endpoint, which `release` does not destroy (lines
   186-189, 503). Test with a firmware that replied 3 s late: open, write `start`, close at once;
   the M33 replied while the file was closed; opening it again, `dd` read `hello` at once.
-- Build of 2026-12-17 (the spectrum request): 152.8 KB in the code region, 62.9 KB of RAM.
+- Build of 2026-12-17 (the whole spectrum): 153.1 KB in the code region, 74.9 KB of RAM.
 
 ### SPI1 from the M33 (wire test, 2026-11-26)
 
@@ -419,7 +420,7 @@ The app is split by job, in `firmware/vibration-m33/src/`:
 | `status_led.c/.h` | LD3 (PH12): blinks while all is well, steady on after a failure |
 | `adxl345.c/.h` | the sensor over SPI1: registers, ID check, start measuring (empty what an earlier run left in the FIFO, then rate, range, FIFO in stream mode), enable the watermark interrupt, read the Overrun bit, the FIFO's entries and one X/Y/Z sample. The register defines stay private to the `.c` |
 | `sampler.c/.h` | INT1 interrupt and semaphore, the two buffers and their queues, the sampling loop: empties the FIFO on each watermark interrupt, measures the rate between interrupts, marks buffers with lost samples bad |
-| `fft.c` | the FFT thread (`K_THREAD_DEFINE`, priority 5, 2 KB stack): checks at start-up that CMSIS-DSP has tables for `N_SAMPLES`, skips and counts bad buffers, runs an FFT of each axis of every good buffer and prints its three strongest peaks; after giving the buffer back, takes a spectrum request from Linux if there is one |
+| `fft.c` | the FFT thread (`K_THREAD_DEFINE`, priority 5, 2 KB stack): checks at start-up that CMSIS-DSP has tables for `N_SAMPLES`, skips and counts bad buffers, runs an FFT of each axis of every good buffer into the whole spectrum in mg (`spectrum_mg`, bins 0 to N/2) and prints its three strongest peaks; after giving the buffer back, takes a spectrum request from Linux if there is one |
 | `timing.c/.h` | measures how long things take with the cycle counter: adds up times, gives the average and the worst case. Used by the sampler and the FFT thread |
 | `linux_link.c/.h` | the link to Linux over RPMsg, in its own thread (priority 6, 2 KB stack): waits for Linux, connects OpenAMP to the rings, opens the endpoint `rpmsg-raw`, wakes OpenAMP on each doorbell and sets `requested_spectrum` when Linux writes `next` (see RPMsg in my app) |
 
@@ -481,17 +482,27 @@ The app is split by job, in `firmware/vibration-m33/src/`:
   changed only other files moved it again: 5.02 ms (2026-12-09, overlay), 5.20 ms (2026-12-09,
   RPMsg thread), 4.21 ms (2026-12-10, endpoint). The FFT's own code did not change, so the cause
   lies outside it; where the code lands in memory, through the cache, is suspected, not checked.
-  Bin k is k × fs / N, with fs from the buffer's rate measured between watermark interrupts: at
-  100 Hz and N = 256, 0.396 Hz per bin up to 50.6 Hz (fs / 2); at 3200 Hz and N = 2048, 1.56 Hz per
-  bin up to 1600 Hz (at a measured 3243 Hz, 1.58 Hz per bin up to 1622 Hz). The amplitude is scaled to mg (× 4 / N for the FFT and the window, then raw
-  units to mg); checked on my PC with the same CMSIS-DSP code: a sine of 100 raw units on a bin
-  reads 99.6, up to about 15 % low halfway between two bins. Enabled in `prj.conf` with `CONFIG_FPU`,
-  `CONFIG_FPU_SHARING` (the M33's single-precision FPU, DS14556 Rev 2, p. 5) and
-  `CONFIG_CMSIS_DSP`. The size-independent `arm_rfft_fast_init_f32()` keeps the tables of every FFT
-  size in flash (2026-11-30, N = 256: 125.5 KB of code against 48.6 KB with
-  `arm_rfft_fast_init_256_f32()`); kept so that `N_SAMPLES` can change. It accepts only powers of
-  2 from 32 to 4096 (CMSIS-DSP, `arm_rfft_fast_init_f32.c`); the FFT thread checks its result at
-  start-up, prints an error and lights LD3 otherwise.
+  Bin k is k × fs / N, with fs from the buffer's rate measured between watermark interrupts: at 100
+  Hz and N = 256, 0.396 Hz per bin up to 50.6 Hz (fs / 2); at 3200 Hz and N = 2048, 1.56 Hz per bin
+  up to 1600 Hz (at a measured 3243 Hz, 1.58 Hz per bin up to 1622 Hz). The amplitude is scaled to
+  mg (× 4 / N for the FFT and the window, then raw units to mg); checked on my PC with the same
+  CMSIS-DSP code: a sine of 100 raw units on a bin reads 99.6, up to about 15 % low halfway between
+  two bins. Enabled in `prj.conf` with `CONFIG_FPU`, `CONFIG_FPU_SHARING` (the M33's
+  single-precision FPU, DS14556 Rev 2, p. 5) and `CONFIG_CMSIS_DSP`. The size-independent
+  `arm_rfft_fast_init_f32()` keeps the tables of every FFT size in flash (2026-11-30, N = 256: 125.5
+  KB of code against 48.6 KB with `arm_rfft_fast_init_256_f32()`); kept so that `N_SAMPLES` can
+  change. It accepts only powers of 2 from 32 to 4096 (CMSIS-DSP, `arm_rfft_fast_init_f32.c`); the
+  FFT thread checks its result at start-up, prints an error and lights LD3 otherwise.
+- Whole spectrum (2026-12-17): `compute_spectrum()` fills `spectrum_mg[3][1025]`, the amplitude
+  in mg of bins 0 to N/2 for X, Y, Z, the array that goes to Linux (ADR-0014). CMSIS-DSP packs the
+  N/2 + 1 bins into N floats: `fft_out[0]` is bin 0 and `fft_out[1]` is bin N/2, both real, then
+  (real, imaginary) pairs for bins 1 to N/2 - 1 (`arm_rfft_fast_f32.c`, lines 508-523), so those
+  two are unpacked on their own. Bins 1 to N/2 - 1 are scaled × 4 / N as before; bins 0 and N/2,
+  which have no negative-frequency twin, × 2 / N. `find_peaks()` searches a copy
+  (`peak_search`), so the spectrum is not erased; its peaks are the same as before by
+  construction (same scaling, same bins searched). RAM +12.0 KB (62.9 → 74.9 KB). FFT of 3 axes
+  with the copies and scaling: 5.42-5.45 ms (4.21 ms before), more than the added work explains;
+  cause not checked (the cache is suspected, as above).
 - Memory at N = 2048 (build of 2026-12-06): 60.5 KB of RAM (13.9 KB at N = 256), about 26 bytes per
   sample of `N_SAMPLES`: the two buffers (3 axes × 2 bytes × 2 buffers) and the FFT's float arrays.
   The code region holds 148.0 KB, of which 24.9 KB is the starting copy of the two buffers (the
@@ -654,6 +665,10 @@ Observed on the physical board and in ST documentation:
     address byte takes 2.6 µs, so CS must be high at least about 2.4 µs. The time between two
     `adxl345_read_xyz()` calls is a few µs of code plus the SPI driver's set-up; to measure with the
     logic analyzer.
+12. Drifting low peak with the fan on (2026-12-17, cured mount): a peak on X and Y walks down one
+    bin at a time over about 20 s, 44.3 → 42.7 → 41.1 → 39.5 → 37.9 Hz (9-14 mg), and one near
+    398 Hz walks down with it (398.1 → 396.5 → 395.0 → 393.4 Hz). Neither is a multiple of the
+    88.5 Hz rotation. Cause not known.
 
 ## Decisions
 
