@@ -1,4 +1,5 @@
 #include <math.h>
+#include <string.h>
 #include <zephyr/kernel.h>
 #include <arm_math.h>
 
@@ -13,10 +14,13 @@
 #define FFT_STACK_SIZE	2048
 
 /*
- * A real FFT of N samples gives bins 0 to N/2: 0 = the mean, N/2 = exactly fs/2. CMSIS-DSP packs
- * those two into its first complex number, so N/2 numbers come out for N/2 + 1 bins.
+ * A real FFT of N samples gives bins 0 to N/2: 0 = the mean (0 Hz), N/2 = exactly fs/2. Bin k is
+ * the frequency k x fs / N.
  */
-#define N_BINS		(N_SAMPLES / 2)
+#define SPECTRUM_BINS	(N_SAMPLES / 2 + 1)
+
+/* Raw units to milli-g. */
+#define MG_PER_RAW_UNIT	(1000.0f / ADXL345_RAW_UNITS_PER_G)
 
 /*
  * Peaks reported per axis. After each one, PEAK_SPREAD bins on each side are erased: the Hann
@@ -30,7 +34,16 @@ static arm_rfft_fast_instance_f32 fft;
 static float hann[N_SAMPLES];
 static float fft_in[N_SAMPLES];
 static float fft_out[N_SAMPLES];
-static float magnitude[N_BINS];
+
+/*
+ * The spectrum of the last good buffer: the amplitude in mg of bins 0 to N/2, for X, Y, Z (rows
+ * 0, 1, 2). This is what goes to Linux (ADR-0014). It is separate from the sample buffer, so the
+ * buffer can go back to the sampler before the spectrum is sent.
+ */
+static float spectrum_mg[3][SPECTRUM_BINS];
+
+/* A copy of one axis's spectrum for the peak search, which erases each peak it finds. */
+static float peak_search[SPECTRUM_BINS];
 
 /* One peak of one axis, as whole numbers, since printk cannot print floats. */
 struct peak {
@@ -60,11 +73,8 @@ static bool fft_setup(void)
 	return true;
 }
 
-/*
- * One axis of a buffer, from raw units to its N_PEAKS strongest frequencies, strongest first. fs is
- * the buffer's measured rate.
- */
-static void find_peaks(const int16_t *axis, float fs, struct peak peaks[N_PEAKS])
+/* One axis of a buffer, from raw units to the amplitude in mg of each bin, 0 to N/2. */
+static void compute_spectrum(const int16_t *axis, float spectrum[SPECTRUM_BINS])
 {
 	float mean = 0.0f;
 
@@ -82,32 +92,58 @@ static void find_peaks(const int16_t *axis, float fs, struct peak peaks[N_PEAKS]
 	/* The FFT (0 = forward). It uses fft_in as scratch space, so fft_in is garbage afterwards. */
 	arm_rfft_fast_f32(&fft, fft_in, fft_out, 0);
 
-	/* The size of each bin, sqrt(re^2 + im^2). magnitude[0] mixes bins 0 and N/2: skipped. */
-	arm_cmplx_mag_f32(fft_out, magnitude, N_BINS);
+	/*
+	 * CMSIS-DSP packs the N/2 + 1 bins into N floats: fft_out[0] is bin 0 and fft_out[1] is bin
+	 * N/2, both real numbers; then (real, imaginary) pairs for bins 1 to N/2 - 1
+	 * (arm_rfft_fast_f32.c). So the size sqrt(re^2 + im^2) of bins 1 to N/2 - 1 first, then the
+	 * two real ones on their own.
+	 */
+	arm_cmplx_mag_f32(&fft_out[2], &spectrum[1], SPECTRUM_BINS - 2);
+	spectrum[0] = fabsf(fft_out[0]);
+	spectrum[SPECTRUM_BINS - 1] = fabsf(fft_out[1]);
+
+	/*
+	 * Bin size to amplitude in mg: x 1 / N (the FFT's own scale), x 2 (the Hann window halves the
+	 * signal on average), then raw units to mg. Bins 1 to N/2 - 1 get x 2 more: a real signal is
+	 * split between a positive and a negative frequency, and only the positive half is kept, so
+	 * they get x 4 / N in all, as before. Bins 0 and N/2 have no negative twin. Exact when the
+	 * frequency sits on a bin; up to about 15 % low when it falls halfway between two bins.
+	 */
+	const float edge_scale = 1.0f / N_SAMPLES * 2.0f * MG_PER_RAW_UNIT;
+	const float scale = 2.0f * edge_scale;
+
+	arm_scale_f32(&spectrum[1], scale, &spectrum[1], SPECTRUM_BINS - 2);
+	spectrum[0] *= edge_scale;
+	spectrum[SPECTRUM_BINS - 1] *= edge_scale;
+}
+
+/*
+ * The N_PEAKS strongest frequencies of one axis's spectrum, strongest first. fs is the buffer's
+ * measured rate. It searches a copy, because the search erases each peak it finds.
+ */
+static void find_peaks(const float spectrum[SPECTRUM_BINS], float fs, struct peak peaks[N_PEAKS])
+{
+	memcpy(peak_search, spectrum, sizeof(peak_search));
 
 	for (int n = 0; n < N_PEAKS; n++) {
-		/* The strongest of bins 1 to N/2 - 1 that is left. */
-		float max;
+		/*
+		 * The strongest of bins 1 to N/2 - 1 that is left: bin 0 is the removed mean, and bin
+		 * N/2 sits at the edge, fs/2.
+		 */
+		float max_mg;
 		uint32_t index;
 
-		arm_max_f32(&magnitude[1], N_BINS - 1, &max, &index);
+		arm_max_f32(&peak_search[1], SPECTRUM_BINS - 2, &max_mg, &index);
 		int bin = index + 1;
-
-		/*
-		 * Bin size to amplitude: x 2 / N (the FFT's own scale, one side only), x 2 again (the
-		 * Hann window halves the signal on average), then raw units to mg. Exact when the
-		 * frequency sits on a bin; up to about 15 % low when it falls halfway between two bins.
-		 */
-		float amp_raw_units = max * 4.0f / N_SAMPLES;
 
 		/* Bin k is the frequency k x fs / N. */
 		peaks[n].freq_tenths_hz = (int)(bin * fs / N_SAMPLES * 10.0f + 0.5f);
-		peaks[n].amp_mg = (int)(amp_raw_units * 1000.0f / ADXL345_RAW_UNITS_PER_G + 0.5f);
+		peaks[n].amp_mg = (int)(max_mg + 0.5f);
 
 		/* Erase this peak's hill, so the next search finds a different one. */
 		for (int k = bin - PEAK_SPREAD; k <= bin + PEAK_SPREAD; k++) {
-			if (k >= 1 && k < N_BINS) {
-				magnitude[k] = 0.0f;
+			if (k >= 1 && k < SPECTRUM_BINS - 1) {
+				peak_search[k] = 0.0f;
 			}
 		}
 	}
@@ -171,13 +207,19 @@ static void fft_thread(void *p1, void *p2, void *p3)
 		}
 		float fs = buf->rate_samples * (float)sys_clock_hw_cycles_per_sec() / buf->rate_cycles;
 
-		/* Time the three FFTs with the CPU's cycle counter (300 MHz). */
+		/*
+		 * Time the three spectra and the peak searches with the CPU's cycle counter (300 MHz),
+		 * so the time stays comparable with the earlier "FFT of 3 axes" figures.
+		 */
 		struct peak px[N_PEAKS], py[N_PEAKS], pz[N_PEAKS];
 		uint32_t fft_start_cycles = k_cycle_get_32();
 
-		find_peaks(buf->x, fs, px);
-		find_peaks(buf->y, fs, py);
-		find_peaks(buf->z, fs, pz);
+		compute_spectrum(buf->x, spectrum_mg[0]);
+		compute_spectrum(buf->y, spectrum_mg[1]);
+		compute_spectrum(buf->z, spectrum_mg[2]);
+		find_peaks(spectrum_mg[0], fs, px);
+		find_peaks(spectrum_mg[1], fs, py);
+		find_peaks(spectrum_mg[2], fs, pz);
 		uint32_t cycles = k_cycle_get_32() - fft_start_cycles;
 
 		timing_add(&fft_stats, cycles);
