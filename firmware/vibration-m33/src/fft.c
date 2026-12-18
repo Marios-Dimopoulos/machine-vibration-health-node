@@ -216,10 +216,10 @@ static int send_spectrum(uint32_t spectrum_number, const struct spectrum_informa
 }
 
 /*
- * The FFT thread: sleeps until a buffer is full, finds the strongest frequencies of each
- * axis, gives the buffer back, then takes Linux's spectrum request if there is one. It must give
- * each buffer back before the sampler fills the other one, or samples are lost (counted in
- * dropped_samples_total).
+ * The FFT thread: sleeps until a buffer is full, computes the spectrum of each axis and finds its
+ * strongest frequencies, gives the buffer back, then sends the spectrum if Linux requested one. It
+ * must give each buffer back before the sampler fills the other one, or samples are lost (counted
+ * in dropped_samples_total).
  */
 static void fft_thread(void *p1, void *p2, void *p3)
 {
@@ -228,6 +228,13 @@ static void fft_thread(void *p1, void *p2, void *p3)
 	struct timing_stats fft_stats;
 	/* Buffers thrown away since start-up because the sampler marked them bad. */
 	uint32_t bad_buffers_total = 0;
+	/* The time to send one spectrum to Linux, over every spectrum sent (ADR-0017). */
+	struct timing_stats send_stats;
+	/*
+	 * The number the next full buffer gets. Every buffer takes one, sent or not, so a spectrum
+	 * Linux did not get shows there as a jump in the number (ADR-0014).
+	 */
+	uint32_t next_spectrum_number = 0;
 
 	/* No FFT possible: LD3 steady on, as for the other start-up failures, and the thread ends. */
 	if (!fft_setup()) {
@@ -235,9 +242,11 @@ static void fft_thread(void *p1, void *p2, void *p3)
 		return;
 	}
 	timing_reset(&fft_stats);
+	timing_reset(&send_stats);
 
 	while (1) {
 		k_msgq_get(&full_q, &buf, K_FOREVER);
+		uint32_t spectrum_number = next_spectrum_number++;
 
 		/*
 		 * Samples were lost while this buffer was filled (Overrun, a missed interrupt or a failed
@@ -295,6 +304,17 @@ static void fft_thread(void *p1, void *p2, void *p3)
 		print_peaks('Z', pz);
 		status_led_toggle();
 
+		/*
+		 * Part 0's information, copied now: once the buffer is given back, the sampler may
+		 * already be filling it again.
+		 */
+		struct spectrum_information information = {
+			.sample_rate_hz = fs,
+			.samples_per_axis = N_SAMPLES,
+			.dropped_samples_total = buf->dropped_samples_total,
+			.bad_buffers_total = bad_buffers_total,
+		};
+
 		/* Done: the sampler may fill it again. Given back before sending (ADR-0017). */
 		k_msgq_put(&free_q, &buf, K_NO_WAIT);
 
@@ -303,7 +323,22 @@ static void fft_thread(void *p1, void *p2, void *p3)
 		 * its old value in one step, so taking the request can never erase a newer one.
 		 */
 		if (atomic_clear(&requested_spectrum)) {
-			printk("  spectrum requested (sending comes in step 3)\n");
+			uint32_t send_start_cycles = k_cycle_get_32();
+			int ret = send_spectrum(spectrum_number, &information);
+			uint32_t send_cycles = k_cycle_get_32() - send_start_cycles;
+
+			if (ret != 0) {
+				printk("  spectrum %u: sending failed (OpenAMP error %d)\n",
+				       spectrum_number, ret);
+			} else {
+				/* Includes any wait for a free slot towards Linux. */
+				timing_add(&send_stats, send_cycles);
+				struct timing_result send_avg_max = timing_summary(&send_stats);
+
+				printk("  spectrum %u sent: %u us (since start-up: avg %u us, max %u us)\n",
+				       spectrum_number, k_cyc_to_us_floor32(send_cycles),
+				       send_avg_max.avg_us, send_avg_max.max_us);
+			}
 		}
 	}
 }
