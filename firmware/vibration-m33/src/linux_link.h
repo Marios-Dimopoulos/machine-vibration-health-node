@@ -1,6 +1,7 @@
 #ifndef LINUX_LINK_H
 #define LINUX_LINK_H
 
+#include <stddef.h>
 #include <zephyr/sys/atomic.h>
 
 /*
@@ -10,5 +11,13 @@
  * Defined in linux_link.c.
  */
 extern atomic_t requested_spectrum;
+
+/*
+ * Send one message to Linux on my endpoint: at most 496 bytes (SPECTRUM_MESSAGE_MAX_BYTES); a
+ * longer one is refused, since OpenAMP would silently cut it. Waits while all the slots towards
+ * Linux are full, up to 15 s. Returns 0, or a negative OpenAMP error code. Never call it from the
+ * sampler: it can wait.
+ */
+int linux_link_send(const void *data, size_t length);
 
 #endif

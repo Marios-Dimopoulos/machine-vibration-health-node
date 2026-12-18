@@ -6,6 +6,7 @@
 #include "adxl345.h"
 #include "linux_link.h"
 #include "sampler.h"
+#include "spectrum_message.h"
 #include "status_led.h"
 #include "timing.h"
 
@@ -18,6 +19,10 @@
  * the frequency k x fs / N.
  */
 #define SPECTRUM_BINS	(N_SAMPLES / 2 + 1)
+
+/* All the floats of one spectrum (X, Y, Z: 3075), and the messages they need, rounded up (26). */
+#define SPECTRUM_FLOATS	(3 * SPECTRUM_BINS)
+#define DATA_MESSAGES	DIV_ROUND_UP(SPECTRUM_FLOATS, FLOATS_PER_MESSAGE)
 
 /* Raw units to milli-g. */
 #define MG_PER_RAW_UNIT	(1000.0f / ADXL345_RAW_UNITS_PER_G)
@@ -73,8 +78,11 @@ static bool fft_setup(void)
 	return true;
 }
 
-/* One axis of a buffer, from raw units to the amplitude in mg of each bin, 0 to N/2. */
-static void compute_spectrum(const int16_t *axis, float spectrum[SPECTRUM_BINS])
+/*
+ * One axis of a buffer, from raw units to the amplitude in mg of each bin, 0 to N/2. The result is
+ * written straight into axis_spectrum_mg, which is one row of spectrum_mg (not a copy).
+ */
+static void compute_spectrum(const int16_t *axis, float axis_spectrum_mg[SPECTRUM_BINS])
 {
 	float mean = 0.0f;
 
@@ -98,9 +106,9 @@ static void compute_spectrum(const int16_t *axis, float spectrum[SPECTRUM_BINS])
 	 * (arm_rfft_fast_f32.c). So the size sqrt(re^2 + im^2) of bins 1 to N/2 - 1 first, then the
 	 * two real ones on their own.
 	 */
-	arm_cmplx_mag_f32(&fft_out[2], &spectrum[1], SPECTRUM_BINS - 2);
-	spectrum[0] = fabsf(fft_out[0]);
-	spectrum[SPECTRUM_BINS - 1] = fabsf(fft_out[1]);
+	arm_cmplx_mag_f32(&fft_out[2], &axis_spectrum_mg[1], SPECTRUM_BINS - 2);
+	axis_spectrum_mg[0] = fabsf(fft_out[0]);
+	axis_spectrum_mg[SPECTRUM_BINS - 1] = fabsf(fft_out[1]);
 
 	/*
 	 * Bin size to amplitude in mg: x 1 / N (the FFT's own scale), x 2 (the Hann window halves the
@@ -112,18 +120,19 @@ static void compute_spectrum(const int16_t *axis, float spectrum[SPECTRUM_BINS])
 	const float edge_scale = 1.0f / N_SAMPLES * 2.0f * MG_PER_RAW_UNIT;
 	const float scale = 2.0f * edge_scale;
 
-	arm_scale_f32(&spectrum[1], scale, &spectrum[1], SPECTRUM_BINS - 2);
-	spectrum[0] *= edge_scale;
-	spectrum[SPECTRUM_BINS - 1] *= edge_scale;
+	arm_scale_f32(&axis_spectrum_mg[1], scale, &axis_spectrum_mg[1], SPECTRUM_BINS - 2);
+	axis_spectrum_mg[0] *= edge_scale;
+	axis_spectrum_mg[SPECTRUM_BINS - 1] *= edge_scale;
 }
 
 /*
  * The N_PEAKS strongest frequencies of one axis's spectrum, strongest first. fs is the buffer's
  * measured rate. It searches a copy, because the search erases each peak it finds.
  */
-static void find_peaks(const float spectrum[SPECTRUM_BINS], float fs, struct peak peaks[N_PEAKS])
+static void find_peaks(const float axis_spectrum_mg[SPECTRUM_BINS], float fs,
+		       struct peak peaks[N_PEAKS])
 {
-	memcpy(peak_search, spectrum, sizeof(peak_search));
+	memcpy(peak_search, axis_spectrum_mg, sizeof(peak_search));
 
 	for (int n = 0; n < N_PEAKS; n++) {
 		/*
@@ -158,6 +167,52 @@ static void print_peaks(char axis, const struct peak peaks[N_PEAKS])
 		       peaks[n].freq_tenths_hz % 10, peaks[n].amp_mg);
 	}
 	printk("\n");
+}
+
+/*
+ * Send spectrum_mg to Linux as 27 messages (ADR-0014): part 0 with the information, then parts 1
+ * to 26 with the amplitudes. Returns 0, or the error of the first send that failed; the rest is
+ * then not sent, since Linux throws away a spectrum with a missing part.
+ */
+static int send_spectrum(uint32_t spectrum_number, const struct spectrum_information *information)
+{
+	/*
+	 * Static: a data message is 496 bytes and the stack only 2 KB. One is enough for all the
+	 * parts, because linux_link_send() has copied the bytes out when it returns. The spare bytes
+	 * are never written, so they stay 0.
+	 */
+	static struct spectrum_information_message information_message;
+	static struct spectrum_data_message data_message;
+
+	information_message.header.spectrum_number = spectrum_number;
+	information_message.header.part_number = 0;
+	information_message.information = *information;
+
+	int ret = linux_link_send(&information_message, sizeof(information_message));
+
+	if (ret != 0) {
+		return ret;
+	}
+
+	/* The rows of a 2D array sit back to back in memory: X, Y, Z as one list of 3075 floats. */
+	const float *all_floats = &spectrum_mg[0][0];
+
+	data_message.header.spectrum_number = spectrum_number;
+	for (int part = 1; part <= DATA_MESSAGES; part++) {
+		/* This part's floats: the next 122, or what is left (25) in the last part. */
+		int start = (part - 1) * FLOATS_PER_MESSAGE;
+		int count = MIN(FLOATS_PER_MESSAGE, SPECTRUM_FLOATS - start);
+		size_t data_bytes = count * sizeof(float);
+
+		data_message.header.part_number = part;
+		memcpy(data_message.amplitude_mg, &all_floats[start], data_bytes);
+
+		ret = linux_link_send(&data_message, sizeof(data_message.header) + data_bytes);
+		if (ret != 0) {
+			return ret;
+		}
+	}
+	return 0;
 }
 
 /*

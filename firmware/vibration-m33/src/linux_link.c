@@ -13,6 +13,7 @@
 #include <stm32mp2xx_ll_dcache.h>
 
 #include "linux_link.h"
+#include "spectrum_message.h"
 
 /*
  * The link to Linux (RPMsg), on the M33's side. In its own thread, this file sets up the shared
@@ -240,6 +241,26 @@ static int endpoint_received(struct rpmsg_endpoint *this_endpoint, void *data, s
 
 	atomic_set(&requested_spectrum, 1);
 	return RPMSG_SUCCESS;
+}
+
+int linux_link_send(const void *data, size_t length)
+{
+	/*
+	 * One call is one message: rpmsg_send() never splits, and it cuts anything longer than a slot
+	 * without an error (OpenAMP's rpmsg_virtio.c, lines 527-528). So refuse it here instead.
+	 */
+	if (length > SPECTRUM_MESSAGE_MAX_BYTES) {
+		return RPMSG_ERR_PARAM;
+	}
+
+	/*
+	 * Safe from the FFT thread while the link thread handles a doorbell: OpenAMP takes its own
+	 * lock inside each call. rpmsg_send() returns the bytes sent; callers only need 0 or the
+	 * error.
+	 */
+	int ret = rpmsg_send(&endpoint, data, length);
+
+	return (ret < 0) ? ret : 0;
 }
 
 static void linux_link_thread(void *p1, void *p2, void *p3)
