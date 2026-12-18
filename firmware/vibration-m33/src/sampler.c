@@ -5,6 +5,13 @@
 #include "sampler.h"
 #include "timing.h"
 
+/*
+ * Longest sleep without an interrupt. A watermark comes every 16 samples (5 ms at 3200 Hz), so a
+ * timeout means a missed interrupt: INT1 then stays high and no new edge comes, until the FIFO is
+ * emptied below the watermark. The timeout empties it anyway.
+ */
+#define WAKE_TIMEOUT_MS	500
+
 /* The ADXL345's INT1 pin, from the "int1-gpios" property of my accel node: PD13. */
 static const struct gpio_dt_spec int1 = GPIO_DT_SPEC_GET(DT_NODELABEL(accel), int1_gpios);
 
@@ -21,13 +28,6 @@ static struct sample_buffer buffers[2] = { { .name = 'A' }, { .name = 'B' } };
 /* Room for both buffers in each queue (message size, number of messages, alignment). */
 K_MSGQ_DEFINE(full_q, sizeof(struct sample_buffer *), 2, 4);
 K_MSGQ_DEFINE(free_q, sizeof(struct sample_buffer *), 2, 4);
-
-/*
- * Longest sleep without an interrupt. A watermark comes every 16 samples (5 ms at 3200 Hz), so a
- * timeout means a missed interrupt: INT1 then stays high and no new edge comes, until the FIFO is
- * emptied below the watermark. The timeout empties it anyway.
- */
-#define WAKE_TIMEOUT_MS	500
 
 /*
  * Cycle counter when the interrupt handler ran: the moment the FIFO reached 16 samples. Used for the
