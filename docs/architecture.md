@@ -102,7 +102,7 @@ How the parts connect (the Phase column says when each link is built):
 | 5 V fan (Waveshare Fan-4010-5V) | the "machine" being monitored | 3, 7 | in use: the sensor is glued to its body (UHU universal glue, more added on 2026-12-07). The glue had cured by 2026-12-14. First run on the cured mount (2026-12-17, sampling at 3235-3237 Hz): the strongest peak on X and Y is 88.5 Hz in every buffer (Y 135-140 mg, X 22-25 mg), probably the rotation frequency (about 5300 rpm); Z shows 797.8-799.4 Hz, about 9 x 88.6 Hz, the blade-pass frequency of the 9 blades, and 355.5 Hz (about 4x) and 1064.8 Hz (about 12x). Observations only: the speed is not checked independently (Waveshare does not publish it). A drifting low peak is not explained (open item 12) |
 | RAUC A/B updates, dm-verity, watchdog | updates with rollback, read-only rootfs | 5 | planned |
 | Test rig (Pi Zero 2 W, labgrid, pytest, relay, INA219, Pico; console on the Pi Zero's UART) | automatic verification on the real board | 6 | planned |
-| Detection daemon | statistical anomaly detection, MQTT/TLS alerts | 7 | planned. The HAT's button and LED belong to it (ADR-0016): a long press (about 3 s) trains on the healthy fan for a fixed time, then it detects, and at boot it detects at once if a model is saved; the LED shows the state with blink patterns. It asks the M33 for each spectrum with `next` (ADR-0017), not with the `start` and `stop` that ADR-0016 assumed |
+| Detection daemon | statistical anomaly detection, MQTT/TLS alerts | 7 | planned. The HAT's button and LED belong to it (ADR-0016): a long press (about 3 s) trains on the healthy fan for a fixed time, then it detects, and at boot it detects at once if a model is saved; the LED shows the state with blink patterns. It asks the M33 for each spectrum with `next` (ADR-0017), not with the `start` and `stop` that ADR-0016 assumed. Written in C, like the spectrum reader it grows from (ADR-0018) |
 
 Status legend: `planned` (not started), `in progress`, `working` (proof recorded in `captures/`),
 `blocked`.
@@ -732,5 +732,7 @@ ADRs in [decisions/](decisions/), using `decisions/adr-template.md`:
   of the HAT button, and show the state with LED patterns.
 - [ADR-0017](decisions/0017-rpmsg-spectrum-on-request-fft-thread-sends.md): send one spectrum per
   request from Linux, from the FFT thread.
+- [ADR-0018](decisions/0018-linux-programs-in-c.md): write the Linux programs on the board in C,
+  sharing the message header with the M33.
 
 Decisions expected: boot chain and signing (phase 4), fuses and secure boot lock (end of week 7).
