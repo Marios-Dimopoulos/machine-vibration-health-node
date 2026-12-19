@@ -182,7 +182,7 @@ void sampler_thread(void)
 			timing_add(&store_stats, stored_cycles - read_end_cycles);
 
 			/* Full: hand it over. full_q has room for both buffers, so this never has to wait. */
-			if (buf_sample_count == N_SAMPLES) {
+			if (buf_sample_count == SAMPLES_PER_AXIS) {
 				buf->rate_samples = samples_read_before_batch - samples_read_before_buf;
 				buf->rate_cycles = batch_start_cycles - buf_start_cycles;
 				buf->dropped_samples_total = dropped_samples_total;

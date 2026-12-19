@@ -15,6 +15,17 @@
  * Linux program can use the same file.
  */
 
+/*
+ * Samples per axis in one buffer, and the size of the FFT: a power of 2 from 32 to 4096
+ * (CMSIS-DSP, checked by the M33 at start-up). A spectrum has SAMPLES_PER_AXIS / 2 + 1 bins per
+ * axis, so this number decides how many floats a spectrum is and where X ends and Y begins. The
+ * M33 fills its buffers with it and Linux reads the floats with it; part 0 carries it too, so a
+ * firmware and a Linux program built with different values notice it. At 3200 Hz: one buffer
+ * every 0.64 s, bins of 3200 / 2048 = 1.56 Hz; the sensor runs a little fast (about 3243 Hz
+ * measured), so in practice 0.63 s and 1.58 Hz.
+ */
+#define SAMPLES_PER_AXIS	2048
+
 /* One RPMsg message carries at most 496 bytes (a 512-byte slot minus RPMsg's 16-byte header). */
 #define SPECTRUM_MESSAGE_MAX_BYTES	496
 

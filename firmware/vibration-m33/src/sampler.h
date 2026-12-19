@@ -3,14 +3,10 @@
 
 #include <zephyr/kernel.h>
 
+#include "spectrum_message.h"
 #include "timing.h"
 
-/*
- * Samples per buffer, and the FFT's size: a power of 2 from 32 to 4096 (CMSIS-DSP, checked in
- * fft.c). At 3200 Hz: one buffer every 0.64 s, bins of 3200 / 2048 = 1.56 Hz. The sensor runs a
- * little fast (about 3243 Hz measured), so in practice 0.63 s and 1.58 Hz.
- */
-#define N_SAMPLES	2048
+/* SAMPLES_PER_AXIS, the samples in one buffer, comes from spectrum_message.h, shared with Linux. */
 
 /*
  * One buffer of samples, in raw units, one array per axis (the FFT works on one axis at a time).
@@ -19,9 +15,9 @@
  */
 struct sample_buffer {
 	char name;		/* 'A' or 'B' */
-	int16_t x[N_SAMPLES];
-	int16_t y[N_SAMPLES];
-	int16_t z[N_SAMPLES];
+	int16_t x[SAMPLES_PER_AXIS];
+	int16_t y[SAMPLES_PER_AXIS];
+	int16_t z[SAMPLES_PER_AXIS];
 	/*
 	 * The sample rate over this buffer: rate_samples samples arrived in rate_cycles CPU cycles,
 	 * measured between two watermark interrupts (sampler.c). fs = rate_samples / time.

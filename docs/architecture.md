@@ -443,10 +443,10 @@ The app is split by job, in `firmware/vibration-m33/src/`:
 | `status_led.c/.h` | LD3 (PH12): blinks while all is well, steady on after a failure |
 | `adxl345.c/.h` | the sensor over SPI1: registers, ID check, start measuring (empty what an earlier run left in the FIFO, then rate, range, FIFO in stream mode), enable the watermark interrupt, read the Overrun bit, the FIFO's entries and one X/Y/Z sample. The register defines stay private to the `.c` |
 | `sampler.c/.h` | INT1 interrupt and semaphore, the two buffers and their queues, the sampling loop: empties the FIFO on each watermark interrupt, measures the rate between interrupts, marks buffers with lost samples bad |
-| `fft.c` | the FFT thread (`K_THREAD_DEFINE`, priority 5, 2 KB stack): checks at start-up that CMSIS-DSP has tables for `N_SAMPLES`, skips and counts bad buffers, runs an FFT of each axis of every good buffer into the whole spectrum in mg (`spectrum_mg`, bins 0 to N/2) and prints its three strongest peaks; after giving the buffer back, sends the spectrum if Linux requested one (`send_spectrum()`, timed) |
+| `fft.c` | the FFT thread (`K_THREAD_DEFINE`, priority 5, 2 KB stack): checks at start-up that CMSIS-DSP has tables for `SAMPLES_PER_AXIS`, skips and counts bad buffers, runs an FFT of each axis of every good buffer into the whole spectrum in mg (`spectrum_mg`, bins 0 to N/2) and prints its three strongest peaks; after giving the buffer back, sends the spectrum if Linux requested one (`send_spectrum()`, timed) |
 | `timing.c/.h` | measures how long things take with the cycle counter: adds up times, gives the average and the worst case. Used by the sampler and the FFT thread |
 | `linux_link.c/.h` | the link to Linux over RPMsg, in its own thread (priority 6, 2 KB stack): waits for Linux, connects OpenAMP to the rings, opens the endpoint `rpmsg-raw`, wakes OpenAMP on each doorbell and sets `requested_spectrum` when Linux writes `next`; `linux_link_send()` sends one message (see RPMsg in my app) |
-| `spectrum_message.h` | the layout of the spectrum messages (ADR-0014) as C structs with size checks, standard C so the Linux program can share it |
+| `spectrum_message.h` | the layout of the spectrum messages (ADR-0014) as C structs with size checks, and `SAMPLES_PER_AXIS` (2048), the buffer and FFT size both sides use; standard C so the Linux program can share it |
 
 - Data: X, Y, Z as signed 16-bit raw units, two's complement, low byte first (p. 27).
   `DATA_FORMAT` is written while the sensor is in standby, and read back: 10-bit, 4-wire SPI,
@@ -455,12 +455,12 @@ The app is split by job, in `firmware/vibration-m33/src/`:
   total of about 1.05 g, inside that spread. For 3200 Hz it is 0x01, ±4 g, 128 raw units per g
   (p. 3): at 3200 Hz the ±2 g mode's lowest bit is always 0 (p. 32), so both give 7.8 mg steps,
   and in ±4 g every bit is real (ADR-0011).
-- Ping-pong buffers: buffers A and B, `N_SAMPLES` each (256 at 100 Hz, 2048 at 3200 Hz), one array
-  per axis. The sampler (the main thread, priority 0, the higher one) fills one while the FFT
+- Ping-pong buffers: buffers A and B, `SAMPLES_PER_AXIS` each (256 at 100 Hz, 2048 at 3200 Hz), one
+  array per axis. The sampler (the main thread, priority 0, the higher one) fills one while the FFT
   thread works on the other. Two message queues pass buffer pointers: `full_q` (sampler to FFT
   thread) and `free_q` (FFT thread back to sampler), so a buffer is always in one queue or held by
-  one thread. If no buffer is free when a sample arrives, the sample is still read from the FIFO
-  but thrown away, and counted in `dropped_samples_total`.
+  one thread. If no buffer is free when a sample arrives, the sample is still read from the FIFO but
+  thrown away, and counted in `dropped_samples_total`.
 - FIFO (ADR-0010): stream mode with a watermark of 16 (`FIFO_CTL` 0x90, p. 27-28; the FIFO keeps
   the newest 32 samples, p. 21), the watermark interrupt on INT1 (`INT_ENABLE`, `INT_MAP` bit 1,
   p. 26). On each interrupt the sampler reads `INT_SOURCE` first, because reading the data clears
@@ -514,9 +514,9 @@ The app is split by job, in `firmware/vibration-m33/src/`:
   two bins. Enabled in `prj.conf` with `CONFIG_FPU`, `CONFIG_FPU_SHARING` (the M33's
   single-precision FPU, DS14556 Rev 2, p. 5) and `CONFIG_CMSIS_DSP`. The size-independent
   `arm_rfft_fast_init_f32()` keeps the tables of every FFT size in flash (2026-11-30, N = 256: 125.5
-  KB of code against 48.6 KB with `arm_rfft_fast_init_256_f32()`); kept so that `N_SAMPLES` can
-  change. It accepts only powers of 2 from 32 to 4096 (CMSIS-DSP, `arm_rfft_fast_init_f32.c`); the
-  FFT thread checks its result at start-up, prints an error and lights LD3 otherwise.
+  KB of code against 48.6 KB with `arm_rfft_fast_init_256_f32()`); kept so that `SAMPLES_PER_AXIS`
+  can change. It accepts only powers of 2 from 32 to 4096 (CMSIS-DSP, `arm_rfft_fast_init_f32.c`);
+  the FFT thread checks its result at start-up, prints an error and lights LD3 otherwise.
 - Whole spectrum (2026-12-17): `compute_spectrum()` fills `spectrum_mg[3][1025]`, the amplitude
   in mg of bins 0 to N/2 for X, Y, Z, the array that goes to Linux (ADR-0014). CMSIS-DSP packs the
   N/2 + 1 bins into N floats: `fft_out[0]` is bin 0 and `fft_out[1]` is bin N/2, both real, then
@@ -530,10 +530,10 @@ The app is split by job, in `firmware/vibration-m33/src/`:
   were 202.6-202.7, 405.2-405.5 and 607.8-608.2 Hz at 2-6 mg, as on the desk before the change
   (202.9, 405.8, 608.7 Hz at 3-6 mg): the scaling of the kept spectrum is confirmed on the board.
 - Memory at N = 2048 (build of 2026-12-06): 60.5 KB of RAM (13.9 KB at N = 256), about 26 bytes per
-  sample of `N_SAMPLES`: the two buffers (3 axes × 2 bytes × 2 buffers) and the FFT's float arrays.
-  The code region holds 148.0 KB, of which 24.9 KB is the starting copy of the two buffers (the
-  `datas` section): they are declared with their names `'A'`, `'B'` filled in, so the linker keeps
-  the whole arrays as initialized data.
+  sample of `SAMPLES_PER_AXIS`: the two buffers (3 axes × 2 bytes × 2 buffers) and the FFT's float
+  arrays. The code region holds 148.0 KB, of which 24.9 KB is the starting copy of the two buffers
+  (the `datas` section): they are declared with their names `'A'`, `'B'` filled in, so the linker
+  keeps the whole arrays as initialized data.
 - FFT results on the board (2026-11-30): still on the desk, the strongest bin of each axis is about
   1 mg at a random frequency (the noise floor: the noise spreads over all bins). Shaken by hand at
   about 2 Hz: 2.0-2.4 Hz, up to 138 mg. On a running kitchen mixer: sitting loosely, 65-171 mg on

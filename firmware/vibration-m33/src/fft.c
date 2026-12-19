@@ -18,7 +18,7 @@
  * A real FFT of N samples gives bins 0 to N/2: 0 = the mean (0 Hz), N/2 = exactly fs/2. Bin k is
  * the frequency k x fs / N.
  */
-#define SPECTRUM_BINS	(N_SAMPLES / 2 + 1)
+#define SPECTRUM_BINS	(SAMPLES_PER_AXIS / 2 + 1)
 
 /* All the floats of one spectrum (X, Y, Z: 3075), and the messages they need, rounded up (26). */
 #define SPECTRUM_FLOATS	(3 * SPECTRUM_BINS)
@@ -36,9 +36,9 @@
 
 /* The FFT's work arrays: static, so they are not on the thread's 2 KB stack. */
 static arm_rfft_fast_instance_f32 fft;
-static float hann[N_SAMPLES];
-static float fft_in[N_SAMPLES];
-static float fft_out[N_SAMPLES];
+static float hann[SAMPLES_PER_AXIS];
+static float fft_in[SAMPLES_PER_AXIS];
+static float fft_out[SAMPLES_PER_AXIS];
 
 /*
  * The spectrum of the last good buffer: the amplitude in mg of bins 0 to N/2, for X, Y, Z (rows
@@ -57,23 +57,25 @@ struct peak {
 };
 
 /*
- * Once, at the start: the FFT's tables for N_SAMPLES, and the Hann weights, 0 at both ends and 1 in
- * the middle, so the two ends of a buffer meet without a jump. false if the FFT cannot be set up.
+ * Once, at the start: the FFT's tables for SAMPLES_PER_AXIS, and the Hann weights, 0 at both ends
+ * and 1 in the middle, so the two ends of a buffer meet without a jump. false if the FFT cannot be
+ * set up.
  */
 static bool fft_setup(void)
 {
 	/*
-	 * CMSIS-DSP has tables only for 32, 64, ... 4096 samples. Any other N_SAMPLES gives an error
-	 * here, and without this check every FFT would then run on missing tables and print garbage
-	 * without any warning.
+	 * CMSIS-DSP has tables only for 32, 64, ... 4096 samples. Any other SAMPLES_PER_AXIS gives an
+	 * error here, and without this check every FFT would then run on missing tables and print
+	 * garbage without any warning.
 	 */
-	if (arm_rfft_fast_init_f32(&fft, N_SAMPLES) != ARM_MATH_SUCCESS) {
-		printk("FFT: no tables for N_SAMPLES = %d (must be 32, 64, ... 4096)\n", N_SAMPLES);
+	if (arm_rfft_fast_init_f32(&fft, SAMPLES_PER_AXIS) != ARM_MATH_SUCCESS) {
+		printk("FFT: no tables for SAMPLES_PER_AXIS = %d (must be 32, 64, ... 4096)\n",
+		       SAMPLES_PER_AXIS);
 		return false;
 	}
 
-	for (int i = 0; i < N_SAMPLES; i++) {
-		hann[i] = 0.5f * (1.0f - cosf(2.0f * PI * i / N_SAMPLES));
+	for (int i = 0; i < SAMPLES_PER_AXIS; i++) {
+		hann[i] = 0.5f * (1.0f - cosf(2.0f * PI * i / SAMPLES_PER_AXIS));
 	}
 	return true;
 }
@@ -87,13 +89,13 @@ static void compute_spectrum(const int16_t *axis, float axis_spectrum_mg[SPECTRU
 	float mean = 0.0f;
 
 	/* The mean is gravity (and the sensor's offset): removed, or bin 0 would drown the rest. */
-	for (int i = 0; i < N_SAMPLES; i++) {
+	for (int i = 0; i < SAMPLES_PER_AXIS; i++) {
 		mean += axis[i];
 	}
-	mean /= N_SAMPLES;
+	mean /= SAMPLES_PER_AXIS;
 
 	/* Raw units to floats (same values, room for decimals), mean removed, Hann window applied. */
-	for (int i = 0; i < N_SAMPLES; i++) {
+	for (int i = 0; i < SAMPLES_PER_AXIS; i++) {
 		fft_in[i] = ((float)axis[i] - mean) * hann[i];
 	}
 
@@ -117,7 +119,7 @@ static void compute_spectrum(const int16_t *axis, float axis_spectrum_mg[SPECTRU
 	 * they get x 4 / N in all, as before. Bins 0 and N/2 have no negative twin. Exact when the
 	 * frequency sits on a bin; up to about 15 % low when it falls halfway between two bins.
 	 */
-	const float edge_scale = 1.0f / N_SAMPLES * 2.0f * MG_PER_RAW_UNIT;
+	const float edge_scale = 1.0f / SAMPLES_PER_AXIS * 2.0f * MG_PER_RAW_UNIT;
 	const float scale = 2.0f * edge_scale;
 
 	arm_scale_f32(&axis_spectrum_mg[1], scale, &axis_spectrum_mg[1], SPECTRUM_BINS - 2);
@@ -146,7 +148,7 @@ static void find_peaks(const float axis_spectrum_mg[SPECTRUM_BINS], float fs,
 		int bin = index + 1;
 
 		/* Bin k is the frequency k x fs / N. */
-		peaks[n].freq_tenths_hz = (int)(bin * fs / N_SAMPLES * 10.0f + 0.5f);
+		peaks[n].freq_tenths_hz = (int)(bin * fs / SAMPLES_PER_AXIS * 10.0f + 0.5f);
 		peaks[n].amp_mg = (int)(max_mg + 0.5f);
 
 		/* Erase this peak's hill, so the next search finds a different one. */
@@ -263,7 +265,7 @@ static void fft_thread(void *p1, void *p2, void *p3)
 
 		/*
 		 * The real rate of this buffer, measured by the sampler between two watermark interrupts.
-		 * The guard cannot trigger with N_SAMPLES far above 16; it protects the division.
+		 * The guard cannot trigger with SAMPLES_PER_AXIS far above 16; it protects the division.
 		 */
 		if (buf->rate_samples == 0 || buf->rate_cycles == 0) {
 			k_msgq_put(&free_q, &buf, K_NO_WAIT);
@@ -310,7 +312,7 @@ static void fft_thread(void *p1, void *p2, void *p3)
 		 */
 		struct spectrum_information information = {
 			.sample_rate_hz = fs,
-			.samples_per_axis = N_SAMPLES,
+			.samples_per_axis = SAMPLES_PER_AXIS,
 			.dropped_samples_total = buf->dropped_samples_total,
 			.bad_buffers_total = bad_buffers_total,
 		};
