@@ -6,7 +6,7 @@ changes a part, that part's section is updated to describe it as it is now (the 
 git). Update this file whenever something in the system changes (a part is built, a decision is made,
 a measurement is taken), and keep the "Status" column honest.
 
-Last updated: 2026-12-18.
+Last updated: 2026-12-19.
 
 ## Summary
 
@@ -34,8 +34,9 @@ thread connects to those rings and opens the channel `rpmsg-raw`, which Linux tu
 `/dev/rpmsg0`. Linux asks for a spectrum by writing `next`, and after its next FFT the FFT thread
 sends the full spectrum in 27 labelled messages (ADR-0014), about 1-1.7 ms per spectrum; one
 spectrum each time Linux asks, so a Linux program that stops reading can never leave more than one
-spectrum queued in the kernel (ADR-0017). The messages arrive on Linux with the right lengths;
-their content is not checked on Linux yet.
+spectrum queued in the kernel (ADR-0017). On Linux, my program `vibration-reader` (in C,
+ADR-0018) asks for one spectrum, puts it back together from its 27 messages and checks them; the
+peaks it computes from the received floats match the M33's exactly for the same spectrum.
 The breakout is wired to CN12 exactly as on the HAT.
 
 ## Target architecture (what I am building)
@@ -98,8 +99,9 @@ How the parts connect (the Phase column says when each link is built):
 | ADXL345 on the DFRobot SEN0032 breakout | vibration sensor | 2, 3 | chosen (ADR-0004); header soldered, continuity checked, regulator output measured. Wired to CN12 with jumper wires as on the HAT, read over SPI1 from the M33 (see M33 firmware, wire test) |
 | HAT (KiCad PCB) | sensor connector, EEPROM, LED, button | 2, 7 | ordered: 3 bare boards at Aisler on 2026-11-26 ("Beautiful Boards": 2 layers, 1.6 mm, 35 µm copper, HASL lead-free, green/white, no stencil), uploaded as the native `kicad-hat.kicad_pcb` of commit `b747750`; delivery date not known yet. Its parts arrived by 2026-11-28 (see Inventory). Production files (Gerbers, job file, Excellon PTH/NPTH drill files) committed in `kicad-hat/production/` for reference. Design finished: ERC with no errors or warnings; DRC with no errors, no unconnected pads and 34 warnings, all cosmetic or intentional (11 footprints differ from KiCad's library because I enlarged their pads, 17 silkscreen lines touch pads, 6 run into the board edge at J1; the fab trims silkscreen in both cases). Reports of 2026-12-07 in `docs/captures/hat/`, from the same files as the ordered commit `b747750`. T-shaped 2-layer board (54 x 41 mm) with rounded corners, GND poured on both layers, held by two M2 spacers (bottom corners). Component values are printed next to each part for hand assembly. J3 (test pins) runs along the left edge for the logic analyzer. J2 (sensor cable) follows J1's pin order, not the breakout's: wire it by the signal names printed next to J2. The button has an RC debounce: R4 47 kΩ pull-up, R5 10 kΩ to the switch, C2 100 nF to GND, so short bounces never cross the input's thresholds (1.61 V / 1.05 V, DS14556 Rev 2, p. 117; ADR-0007). Pads enlarged for hand soldering: 2.2 mm round on R1-R5, C1, C2, SW1; oval on U1, J2, D1; J1 and J3 unchanged. The board meets Aisler's limits: copper-to-edge 0.3 mm (the board's tightest is J1's pads at 0.42 mm), copper spacing 0.15 mm (0.25 mm next to J1), via drill 0.3 mm with a 0.2 mm ring (vias 0.7/0.3 mm), PTH ring 0.3 mm (smallest: J1 and J3 at 0.35 mm), silkscreen lines 0.15 mm and text 0.8 mm high (Aisler, "2 Layer 1.6 mm 35 µm HASL Design Rules", updated 2025-07-07, https://community.aisler.net/t/2-layer-1-6-mm-35-m-hasl-design-rules/3735) |
 | Zephyr firmware for the M33 (`firmware/`) | sampling, FFT, RPMsg | 3 | in progress: workspace and toolchain set up, Zephyr's `blinky` sample and my own app `firmware/vibration-m33/` built and running on the M33. Rebuilt step by step from 2026-11-28: it reads the ADXL345's ID over SPI1, starts it with its FIFO in stream mode, empties the FIFO on each watermark interrupt (INT1) into two alternating buffers, and marks a buffer bad when samples were lost; an FFT thread skips bad buffers and finds the three strongest frequencies of each axis (CMSIS-DSP, 4.2-5.2 ms for 3 axes of 2048 samples with the M33's data cache on, ADR-0009). SPI1 at 3.07 MHz. Running at 3200 Hz, ±4 g, 2048-sample buffers (measured 3235-3247 Hz over the runs so far), no lost samples (see M33 firmware). RPMsg: it connects to the rings Linux prepares, opens the channel `rpmsg-raw` and sends the whole spectrum each time Linux writes `next` (see RPMsg in my app; ADR-0014, ADR-0017) |
-| remoteproc + RPMsg | M33 <-> Linux communication | 3 | in progress: remoteproc loads, starts and stops the firmware, and RPMsg carries messages both ways with Zephyr's sample (see M33 firmware). My app opens the channel `rpmsg-raw`, which Linux turns into `/dev/rpmsg0` (`rpmsg_char` loaded by an alias in my image, without the control interface, ADR-0013); messages went both ways (`start` → `hello`, 2026-12-14), and since 2026-12-18 each `next` from Linux gets one spectrum in 27 messages (ADR-0014, ADR-0017) |
+| remoteproc + RPMsg | M33 <-> Linux communication | 3 | in progress: remoteproc loads, starts and stops the firmware, and RPMsg carries messages both ways with Zephyr's sample (see M33 firmware). My app opens the channel `rpmsg-raw`, which Linux turns into `/dev/rpmsg0` (`rpmsg_char` loaded by an alias in my image, without the control interface, ADR-0013); messages went both ways (`start` → `hello`, 2026-12-14), and since 2026-12-18 each `next` from Linux gets one spectrum in 27 messages (ADR-0014, ADR-0017), which `vibration-reader` receives and checks on Linux (see Linux image) |
 | 5 V fan (Waveshare Fan-4010-5V) | the "machine" being monitored | 3, 7 | in use: the sensor is glued to its body (UHU universal glue, more added on 2026-12-07). The glue had cured by 2026-12-14. First run on the cured mount (2026-12-17, sampling at 3235-3237 Hz): the strongest peak on X and Y is 88.5 Hz in every buffer (Y 135-140 mg, X 22-25 mg), probably the rotation frequency (about 5300 rpm); Z shows 797.8-799.4 Hz, about 9 x 88.6 Hz, the blade-pass frequency of the 9 blades, and 355.5 Hz (about 4x) and 1064.8 Hz (about 12x). Observations only: the speed is not checked independently (Waveshare does not publish it). A drifting low peak is not explained (open item 12) |
+| Spectrum reader `vibration-reader` (layer `meta-vibration-node`) | receives the spectra on Linux; grows into the detection daemon | 3, 7 | in progress: in C (ADR-0018); one run asks for one spectrum, receives and checks it and prints its peaks, which match the M33's (2026-12-19). Copied to the board by hand, not in the image yet; no timeout, no continuous loop, no saving yet (see Linux image) |
 | RAUC A/B updates, dm-verity, watchdog | updates with rollback, read-only rootfs | 5 | planned |
 | Test rig (Pi Zero 2 W, labgrid, pytest, relay, INA219, Pico; console on the Pi Zero's UART) | automatic verification on the real board | 6 | planned |
 | Detection daemon | statistical anomaly detection, MQTT/TLS alerts | 7 | planned. The HAT's button and LED belong to it (ADR-0016): a long press (about 3 s) trains on the healthy fan for a fixed time, then it detects, and at boot it detects at once if a model is saved; the LED shows the state with blink patterns. It asks the M33 for each spectrum with `next` (ADR-0017), not with the `start` and `stop` that ADR-0016 assumed. Written in C, like the spectrum reader it grows from (ADR-0018) |
@@ -128,6 +130,51 @@ layer `meta-vibration-node` (`yocto/layers/meta-vibration-node/`). MACHINE `stm3
   (no EFI boot).
 - Hostname `vibration-node`, set at build time in `base-files` (ST's `st-hostname` service raced with
   the Ethernet driver once the initrd was gone, see ADR-0001).
+
+### Spectrum reader (`vibration-reader`, from 2026-12-19)
+
+My first program that talks to the M33, and the first piece of the detection daemon, in C
+(ADR-0018). For now one run is one spectrum: it opens `/dev/rpmsg0` for reading and writing, writes
+`next`, reads the 27 messages, prints what part 0 says about the spectrum and, as a check, its
+peaks, then exits with status 0. Errors go to standard error with the reason from `errno`, and the
+exit status is 1: `open /dev/rpmsg0: Device or resource busy` while another program has it open,
+`No such file or directory` while the M33 is stopped (both tested 2026-12-19).
+
+- Recipe `recipes-apps/vibration-reader/vibration-reader_1.0.bb`, sources next to it in `files/`.
+  `spectrum_message.h` is not copied into the layer: `FILESEXTRAPATHS` adds
+  `firmware/vibration-m33/src` to the places bitbake looks for `file://` sources, so both sides
+  build from the same file, and bitbake's checksum of it rebuilds the reader when it changes. Every
+  file is listed in `SRC_URI`, headers too; `do_compile` calls `${CC} ${CFLAGS} ${LDFLAGS} -Wall
+  -Wextra` on the `.c` files directly, as for `vibration-hello`.
+- Not in `IMAGE_INSTALL` yet. While developing, `bitbake vibration-reader` builds only this recipe
+  (the rest comes from the shared state cache), and the binary is copied from the recipe's fake
+  root, `tmp-glibc/work/cortexa35-ostl-linux/vibration-reader/1.0/image/usr/bin/`, to the board's
+  `/usr/bin` with `scp`. That works while the rootfs is writable (until dm-verity, phase 5).
+
+| File | Job |
+|---|---|
+| `vibration-reader.c` | `main()` only: open the device, ask, receive, print, close |
+| `spectrum.h` | `struct spectrum`: number, measured rate, the two totals and `amplitude_mg[3][1025]`, the same shape as `spectrum_mg` on the M33; what everything after receiving works on |
+| `spectrum_receiver.c/.h` | `request_spectrum()` writes `next`; `receive_spectrum()` reads messages until one spectrum is complete. The only file that uses the message structs |
+| `peaks.c/.h` | a debugging check, to remove once the transfer is trusted: the three strongest peaks per axis with the M33's rules (bins 1-1023, 3 bins erased each side, the first of two equal bins, the same float rounding) and its print format |
+
+- `receive_spectrum()` follows ADR-0014's rule: a part 0 always starts a new spectrum (a half-built
+  one is reported as incomplete); a data message is kept only if it is the expected part, with the
+  same spectrum number as its part 0 and exactly 8 + 4 × its floats bytes; anything else is
+  reported and dropped, and it waits for the next part 0. Part 0 must be 24 bytes and say
+  `SAMPLES_PER_AXIS` samples, in case the firmware running was built with a different header. Each
+  message is copied out of the byte buffer with `memcpy`, since the buffer is not guaranteed to be
+  aligned for the structs' 4-byte fields; the floats of part p go to position (p - 1) × 122 of
+  `amplitude_mg` read as one list of 3075.
+- On the board (2026-12-19): the first skeleton printed the message sizes 8, 24 and 496 bytes, as
+  on the M33. Nine runs received nine complete spectra (numbers 2, 118, 151, ... 179, rising; the
+  gaps are buffers computed between runs) with no error line. For spectrum 2 (3246.3 Hz) the
+  reader printed `X: 608.7 Hz 5 mg 811.6 Hz 4 mg 202.9 Hz 4 mg`, `Y: 202.9 Hz 7 mg 405.8 Hz 6 mg
+  608.7 Hz 5 mg`, `Z: 405.8 Hz 5 mg 608.7 Hz 4 mg 811.6 Hz 4 mg`, the same lines as the M33
+  console for that buffer, two equal 4 mg peaks in the same order included: the floats arrived in
+  the right bins and axes, unchanged.
+- Not yet: a timeout (a missing part makes it wait forever, open item 13), a continuous loop with
+  `next` after each spectrum, and saving a spectrum to a file.
 
 ### Boot settings
 
@@ -379,7 +426,8 @@ RPMsg in my app (from 2026-12-08):
     buffers; FFT of 3 axes unchanged (5.38-5.41 ms), no dropped samples. So the FFT thread keeps
     the sending (ADR-0017). Suspected, not checked: 27 messages need more than the 8 slots, and
     when the ring is full `rpmsg_send()` sleeps in 1 ms steps until Linux frees a slot
-    (`rpmsg_virtio.c`), so the slower group would be one such sleep.
+    (`rpmsg_virtio.c`), so the slower group would be one such sleep. Over the nine reader runs
+    (2026-12-19): average 1.65 ms, maximum 3.40 ms, about 0.5 % of the time between buffers.
 - Messages queue on Linux even while no program has `/dev/rpmsg0` open (read in ST's kernel 6.6,
   confirmed on the board 2026-12-15). For each message, `rpmsg_char` copies it into a newly
   allocated kernel buffer at the end of the endpoint's queue, with no limit on the queue's length,
@@ -446,7 +494,7 @@ The app is split by job, in `firmware/vibration-m33/src/`:
 | `fft.c` | the FFT thread (`K_THREAD_DEFINE`, priority 5, 2 KB stack): checks at start-up that CMSIS-DSP has tables for `SAMPLES_PER_AXIS`, skips and counts bad buffers, runs an FFT of each axis of every good buffer into the whole spectrum in mg (`spectrum_mg`, bins 0 to N/2) and prints its three strongest peaks; after giving the buffer back, sends the spectrum if Linux requested one (`send_spectrum()`, timed) |
 | `timing.c/.h` | measures how long things take with the cycle counter: adds up times, gives the average and the worst case. Used by the sampler and the FFT thread |
 | `linux_link.c/.h` | the link to Linux over RPMsg, in its own thread (priority 6, 2 KB stack): waits for Linux, connects OpenAMP to the rings, opens the endpoint `rpmsg-raw`, wakes OpenAMP on each doorbell and sets `requested_spectrum` when Linux writes `next`; `linux_link_send()` sends one message (see RPMsg in my app) |
-| `spectrum_message.h` | the layout of the spectrum messages (ADR-0014) as C structs with size checks, and `SAMPLES_PER_AXIS` (2048), the buffer and FFT size both sides use; standard C so the Linux program can share it |
+| `spectrum_message.h` | the layout of the spectrum messages (ADR-0014) as C structs with size checks, and `SAMPLES_PER_AXIS` (2048), the buffer and FFT size both sides use; standard C, and `vibration-reader` builds from this same file |
 
 - Data: X, Y, Z as signed 16-bit raw units, two's complement, low byte first (p. 27).
   `DATA_FORMAT` is written while the sensor is in standby, and read back: 10-bit, 4-wire SPI,
@@ -695,6 +743,13 @@ Observed on the physical board and in ST documentation:
     bin at a time over about 20 s, 44.3 → 42.7 → 41.1 → 39.5 → 37.9 Hz (9-14 mg), and one near
     398 Hz walks down with it (398.1 → 396.5 → 395.0 → 393.4 Hz). Neither is a multiple of the
     88.5 Hz rotation. Cause not known.
+13. Spectrum reader without a timeout: if a spectrum never completes (a send fails on the M33
+    after 15 s without a free slot, or a message is lost on Linux), the reader waits for the
+    missing part forever, and the M33 never sends again, since Linux asks for the next spectrum
+    only after a complete one (ADR-0017). The continuous loop needs a timeout that writes `next`
+    again (about 2 s, three buffers), must stop or wait on `EPIPE` from `read()` (the M33 was
+    stopped: `rpmsg_char.c`, lines 228-230, kernel 6.6.129), and should report when spectra stop
+    coming, as after a loose INT1 wire (a bad buffer every 32 s, none sent).
 
 ## Decisions
 
