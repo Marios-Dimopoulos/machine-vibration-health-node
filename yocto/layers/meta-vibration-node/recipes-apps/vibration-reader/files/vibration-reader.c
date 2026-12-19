@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: MIT
 // Spectrum reader: reads the spectra the M33 sends over RPMsg. For now it asks for one spectrum,
-// receives its 27 messages and prints what part 0 says about it. main() holds only the flow; the
-// work is in the other files.
+// receives its 27 messages, prints what part 0 says about it and, as a check, its peaks. main()
+// holds only the flow; the work is in the other files.
 #include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
 
+#include "peaks.h"
 #include "spectrum.h"
 #include "spectrum_receiver.h"
 
@@ -42,6 +43,9 @@ int main(void)
     printf("spectrum %u: %.1f Hz, %d samples per axis, dropped %u, bad %u\n",
            spectrum.spectrum_number, spectrum.sample_rate_hz, SAMPLES_PER_AXIS,
            spectrum.dropped_samples_total, spectrum.bad_buffers_total);
+
+    // Debugging check, to remove once the transfer is trusted: compare with the M33 console.
+    print_peaks(&spectrum);
 
     close(fd);
     return 0;

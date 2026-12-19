@@ -17,6 +17,8 @@ SRC_URI = "file://vibration-reader.c \
            file://spectrum.h \
            file://spectrum_receiver.c \
            file://spectrum_receiver.h \
+           file://peaks.c \
+           file://peaks.h \
            file://spectrum_message.h \
 "
 
@@ -31,6 +33,7 @@ do_compile() {
     ${CC} ${CFLAGS} ${LDFLAGS} -Wall -Wextra \
         ${S}/vibration-reader.c \
         ${S}/spectrum_receiver.c \
+        ${S}/peaks.c \
         -o ${B}/vibration-reader
 }
 
