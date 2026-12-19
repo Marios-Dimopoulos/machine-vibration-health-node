@@ -1,0 +1,79 @@
+Spectrum transfer check: the reader's peaks against the M33's, for the same spectrum.
+Date: 2026-12-19.
+
+Setup: STM32MP215F-DK running vibration-image; ADXL345 glued to the fan (cured mount), fan off.
+M33 firmware vibration-m33 at commit 1f6011f (the code is the same at ba023a1, which only renamed
+N_SAMPLES to SAMPLES_PER_AXIS), built with the shared spectrum_message.h. Linux program
+vibration-reader at commit b8bc7b4, built with "bitbake vibration-reader" and copied to /usr/bin
+by hand.
+
+What I did: started the M33 firmware with remoteproc, then ran vibration-reader twice. Each run
+wrote "next", received the 27 messages of one spectrum, and printed part 0's information and the
+three strongest peaks of each axis, computed on Linux from the received floats with the same rules
+as the M33's find_peaks().
+
+How to read it: the reader received spectra 1 and 4 (buffers 2 and 3 were computed between the two
+runs, with no request waiting, so they were not sent). On the M33 console, the X, Y and Z lines of
+spectrum N are the block just above "spectrum N sent". The reader's three lines must be identical
+to that block.
+
+Result: identical for both spectra, rate included (3245.7 Hz). Peaks of equal rounded amplitude
+appear in the same order on both sides: three peaks of 4 mg on X in spectrum 1, two of 7 mg on Y
+in spectrum 4. So every float arrived in the right bin and the right axis, unchanged.
+
+--- Linux terminal ---
+root@vibration-node:~# echo start > /sys/class/remoteproc/remoteproc0/state
+root@vibration-node:~# vibration-reader; echo "exit $?"
+spectrum 1: 3245.7 Hz, 2048 samples per axis, dropped 0, bad 0
+  X:  202.9 Hz   4 mg  405.7 Hz   4 mg  811.4 Hz   4 mg
+  Y:  608.6 Hz   5 mg  202.9 Hz   4 mg  405.7 Hz   4 mg
+  Z:  608.6 Hz   4 mg 1420.0 Hz   3 mg 1014.3 Hz   3 mg
+exit 0
+root@vibration-node:~# vibration-reader; echo "exit $?"
+spectrum 4: 3245.7 Hz, 2048 samples per axis, dropped 0, bad 0
+  X:  608.6 Hz   5 mg  405.7 Hz   5 mg  202.9 Hz   4 mg
+  Y:  405.7 Hz   7 mg  202.9 Hz   7 mg  608.6 Hz   6 mg
+  Z:  811.4 Hz   4 mg  405.7 Hz   4 mg  202.9 Hz   4 mg
+exit 0
+root@vibration-node:~#
+
+--- M33 serial console ---
+*** Booting Zephyr OS build v4.5.0 ***
+DEVID = 0xE5 (expected 0xE5)
+DATA_FORMAT = 0x01, FIFO_CTL = 0x90, BW_RATE = 0x0F, POWER_CTL = 0x08
+RPMsg: waiting for Linux, status 0x07
+RPMsg: Linux ready after 4 ms, status 0x07
+RPMsg: ready
+RPMsg: door rpmsg-raw open at 0x400
+buffer A: 3246.8 Hz, dropped samples 0, bad buffers 0
+  FFT of 3 axes: 5386 us (since start-up: avg 5386 us, max 5386 us)
+  sample: wake 8 us (max 12), read 39 us (max 40), store 0 us (max 4)
+  X:  202.9 Hz   5 mg  608.8 Hz   4 mg  811.7 Hz   4 mg
+  Y:  202.9 Hz   6 mg  405.9 Hz   6 mg  608.8 Hz   4 mg
+  Z:  202.9 Hz   4 mg  608.8 Hz   4 mg  405.9 Hz   4 mg
+buffer B: 3245.7 Hz, dropped samples 0, bad buffers 0
+  FFT of 3 axes: 5398 us (since start-up: avg 5392 us, max 5398 us)
+  sample: wake 8 us (max 28), read 39 us (max 40), store 0 us (max 4)
+  X:  202.9 Hz   4 mg  405.7 Hz   4 mg  811.4 Hz   4 mg
+  Y:  608.6 Hz   5 mg  202.9 Hz   4 mg  405.7 Hz   4 mg
+  Z:  608.6 Hz   4 mg 1420.0 Hz   3 mg 1014.3 Hz   3 mg
+  spectrum 1 sent: 1586 us (since start-up: avg 1586 us, max 1586 us)
+buffer A: 3245.6 Hz, dropped samples 0, bad buffers 0
+  FFT of 3 axes: 5384 us (since start-up: avg 5390 us, max 5398 us)
+  sample: wake 8 us (max 28), read 39 us (max 40), store 0 us (max 4)
+  X:  405.7 Hz   4 mg  202.9 Hz   4 mg  608.6 Hz   4 mg
+  Y:  202.9 Hz   7 mg  608.6 Hz   6 mg  405.7 Hz   5 mg
+  Z:  202.9 Hz   4 mg  405.7 Hz   4 mg  811.4 Hz   3 mg
+buffer B: 3245.6 Hz, dropped samples 0, bad buffers 0
+  FFT of 3 axes: 5387 us (since start-up: avg 5389 us, max 5398 us)
+  sample: wake 8 us (max 27), read 39 us (max 40), store 0 us (max 4)
+  X:  405.7 Hz   4 mg  202.8 Hz   4 mg  608.5 Hz   4 mg
+  Y:  405.7 Hz   5 mg  608.5 Hz   5 mg  202.8 Hz   5 mg
+  Z:  608.5 Hz   4 mg 1014.2 Hz   4 mg  811.4 Hz   4 mg
+buffer A: 3245.7 Hz, dropped samples 0, bad buffers 0
+  FFT of 3 axes: 5387 us (since start-up: avg 5389 us, max 5398 us)
+  sample: wake 8 us (max 27), read 39 us (max 40), store 0 us (max 4)
+  X:  608.6 Hz   5 mg  405.7 Hz   5 mg  202.9 Hz   4 mg
+  Y:  405.7 Hz   7 mg  202.9 Hz   7 mg  608.6 Hz   6 mg
+  Z:  811.4 Hz   4 mg  405.7 Hz   4 mg  202.9 Hz   4 mg
+  spectrum 4 sent: 1629 us (since start-up: avg 1607 us, max 1629 us)
