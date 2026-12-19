@@ -10,20 +10,28 @@ LIC_FILES_CHKSUM = "file://${COMMON_LICENSE_DIR}/MIT;md5=0835ade698e0bcf8506ecda
 # top of my repository. ":=" expands it here, while ${THISDIR} still means this file.
 FILESEXTRAPATHS:prepend := "${THISDIR}/../../../../../firmware/vibration-m33/src:"
 
-# vibration-reader.c from files/ next to this recipe, spectrum_message.h from the M33 app.
-# bitbake keeps a checksum of both: a change in either rebuilds the reader.
+# My sources from files/ next to this recipe, spectrum_message.h from the M33 app. Every file is
+# listed, headers too: bitbake copies only what is listed, and keeps a checksum of each, so a
+# change in any of them rebuilds the reader.
 SRC_URI = "file://vibration-reader.c \
+           file://spectrum.h \
+           file://spectrum_receiver.c \
+           file://spectrum_receiver.h \
            file://spectrum_message.h \
 "
 
 # In this Yocto release (scarthgap) do_unpack copies local files straight into WORKDIR; build there.
 S = "${WORKDIR}"
 
-# No build system: call the cross-compiler directly, as for vibration-hello. The header sits next
-# to the .c in ${S}, so #include "spectrum_message.h" finds it without an -I option.
+# No build system: call the cross-compiler directly, as for vibration-hello. One command compiles
+# every .c file and links them into one program; the headers are not listed, the compiler finds
+# them through the #include lines, next to the .c files in ${S} (no -I option needed).
 # -Wall -Wextra: in C, many mistakes are only warnings, so ask for all of them (ADR-0018).
 do_compile() {
-    ${CC} ${CFLAGS} ${LDFLAGS} -Wall -Wextra ${S}/vibration-reader.c -o ${B}/vibration-reader
+    ${CC} ${CFLAGS} ${LDFLAGS} -Wall -Wextra \
+        ${S}/vibration-reader.c \
+        ${S}/spectrum_receiver.c \
+        -o ${B}/vibration-reader
 }
 
 do_install() {
