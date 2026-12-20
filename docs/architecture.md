@@ -789,15 +789,16 @@ Observed on the physical board and in ST documentation:
     rattling against a contact point (not verified). It has appeared after the setup was left
     untouched for many hours; my guess (not verified) is that the stiff jumper wires keep pushing
     on the sensor and the fan slowly settles into a position where this happens.
-13. Spectrum reader when the M33 stops: not handled yet. When the channel goes away, rpmsg_char
-    clears the endpoint and wakes the reader (`rpmsg_chrdev_eptdev_destroy()`, `rpmsg_char.c`
-    lines 76-91, kernel 6.6.129); `poll()` then returns `POLLERR` (lines 298-299) and `read()`
-    fails with `EPIPE` (lines 210-211, or 228-230 while already waiting in `read()`). So today the
-    reader would print `read /dev/rpmsg0: Broken pipe` and exit with status 1 (read in the source,
-    not tested on the board). To decide: exit with a clear message, or wait for the M33 to come
-    back. Also open: whether the line `no message for 2000 ms, asking again` is enough to report
-    that spectra stopped coming, and a test of the second `next` after a spectrum that was sent but
-    never arrived whole (only the case where the M33 sent nothing was tested).
+13. Spectrum reader when the M33 stops: decided (ADR-0019), not done yet. When the channel goes
+    away, rpmsg_char clears the endpoint and wakes the reader (`rpmsg_chrdev_eptdev_destroy()`,
+    `rpmsg_char.c` lines 76-91, kernel 6.6.129); `poll()` then returns `POLLERR` (lines 298-299) and
+    `read()` fails with `EPIPE` (lines 210-211, or 228-230 while already waiting in `read()`).
+    Tested on the board (2026-12-20): the reader printed `read /dev/rpmsg0: Broken pipe` and exited
+    with status 1, and nothing started it again when the M33 came back. To do: a clear message on
+    `EPIPE`, and in phase 7 the udev rule and the service bound to `/dev/rpmsg0`. Also open: whether
+    the line `no message for 2000 ms, asking again` is enough to report that spectra stopped coming,
+    and a test of the second `next` after a spectrum that was sent but never arrived whole (only the
+    case where the M33 sent nothing was tested).
 14. Stale first spectrum after a restart of the reader (2026-12-20): the first spectrum read can be
     old. Seen on the board: after Ctrl+C and a restart about 50 s later, the reader got spectrum
     221 at once, then 301 after 431 ms (`skipped 79`, about 80 buffers of 632 ms). The stopped run
@@ -844,5 +845,7 @@ ADRs in [decisions/](decisions/), using `decisions/adr-template.md`:
   request from Linux, from the FFT thread.
 - [ADR-0018](decisions/0018-linux-programs-in-c.md): write the Linux programs on the board in C,
   sharing the message header with the M33.
+- [ADR-0019](decisions/0019-reader-exits-when-m33-stops.md): the spectrum reader exits when the
+  M33 stops, and systemd starts it again when `/dev/rpmsg0` appears.
 
 Decisions expected: boot chain and signing (phase 4), fuses and secure boot lock (end of week 7).
