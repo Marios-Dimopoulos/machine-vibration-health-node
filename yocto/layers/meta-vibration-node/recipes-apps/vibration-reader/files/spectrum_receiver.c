@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Asking the M33 for a spectrum and receiving its messages (see spectrum_receiver.h).
+#include <errno.h>
+#include <poll.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -34,6 +36,23 @@ int receive_spectrum(int fd, struct spectrum *spectrum)
     float *all_floats = &spectrum->amplitude_mg[0][0];
 
     while (1) {
+        // Wait for a message, but not forever: if a spectrum never completes, the M33 (which sends
+        // only after a "next") and this program would otherwise wait for each other forever.
+        // rpmsg_char reports the device readable as soon as a message is in its queue.
+        struct pollfd watched = { .fd = fd, .events = POLLIN };
+        int ready = poll(&watched, 1, SPECTRUM_TIMEOUT_MS);
+        if (ready < 0) {
+            return -1;
+        }
+        if (ready == 0) {
+            if (expected_part != 0) {
+                fprintf(stderr, "spectrum %u incomplete: part %d never arrived\n",
+                        spectrum->spectrum_number, expected_part);
+            }
+            errno = ETIMEDOUT;
+            return -1;
+        }
+
         // One read() is one whole message, the oldest in rpmsg_char's queue. A longer one would be
         // cut to the buffer's size, so the buffer holds the largest message there is.
         ssize_t length = read(fd, message, sizeof(message));

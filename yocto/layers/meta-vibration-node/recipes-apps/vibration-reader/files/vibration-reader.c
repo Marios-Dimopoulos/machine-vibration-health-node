@@ -47,7 +47,11 @@ static int save_one_spectrum(int fd, const char *save_path)
         return 1;
     }
     if (receive_spectrum(fd, &spectrum) != 0) {
-        fprintf(stderr, "read %s: %s\n", RPMSG_DEVICE, strerror(errno));
+        if (errno == ETIMEDOUT) {
+            fprintf(stderr, "no spectrum within %d ms\n", SPECTRUM_TIMEOUT_MS);
+        } else {
+            fprintf(stderr, "read %s: %s\n", RPMSG_DEVICE, strerror(errno));
+        }
         return 1;
     }
     print_spectrum(&spectrum);
@@ -80,8 +84,19 @@ static int read_spectra(int fd)
 
     while (1) {
         if (receive_spectrum(fd, &spectrum) != 0) {
-            fprintf(stderr, "read %s: %s\n", RPMSG_DEVICE, strerror(errno));
-            return 1;
+            if (errno != ETIMEDOUT) {
+                fprintf(stderr, "read %s: %s\n", RPMSG_DEVICE, strerror(errno));
+                return 1;
+            }
+            // Nothing for a while: ask again. Harmless if the M33 still holds the request (several
+            // "next" before one FFT give one spectrum); it ends the wait if the M33 already sent
+            // a spectrum that never arrived whole.
+            fprintf(stderr, "no message for %d ms, asking again\n", SPECTRUM_TIMEOUT_MS);
+            if (request_spectrum(fd) != 0) {
+                fprintf(stderr, "write next: %s\n", strerror(errno));
+                return 1;
+            }
+            continue;
         }
         clock_gettime(CLOCK_MONOTONIC, &complete_time);
 
