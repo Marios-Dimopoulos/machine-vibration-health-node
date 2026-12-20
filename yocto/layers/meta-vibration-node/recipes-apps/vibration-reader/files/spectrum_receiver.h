@@ -1,4 +1,3 @@
-// SPDX-License-Identifier: MIT
 // Talking to the M33 over /dev/rpmsg0: asking for a spectrum and receiving its 27 messages
 // (ADR-0014, ADR-0017). The message structs are used only in spectrum_receiver.c; the rest of the
 // program sees whole spectra.

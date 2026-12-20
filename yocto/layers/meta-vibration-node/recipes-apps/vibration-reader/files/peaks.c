@@ -1,4 +1,3 @@
-// SPDX-License-Identifier: MIT
 // The peak check (see peaks.h). Every number and rule here copies the M33's fft.c, so that both
 // sides print the same lines for the same spectrum.
 #include <stdio.h>

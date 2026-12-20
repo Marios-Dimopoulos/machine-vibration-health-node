@@ -1,4 +1,3 @@
-// SPDX-License-Identifier: MIT
 // Saving a spectrum as CSV (see spectrum_csv.h).
 #include <errno.h>
 #include <stdio.h>

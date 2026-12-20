@@ -1,4 +1,3 @@
-// SPDX-License-Identifier: MIT
 // A debugging check, to be removed once the transfer is trusted: the three strongest peaks of each
 // axis, found and printed exactly as the M33 does (find_peaks() and print_peaks() in its fft.c).
 // For the same spectrum number, the lines must be identical to the M33 console's: a float in the

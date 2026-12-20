@@ -1,4 +1,3 @@
-// SPDX-License-Identifier: MIT
 // Saving one spectrum as a CSV text file, to look at it on my PC (tools/ plots it). Not used by
 // the detection: only for my eyes.
 #ifndef SPECTRUM_CSV_H

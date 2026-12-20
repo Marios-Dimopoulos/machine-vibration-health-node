@@ -1,7 +1,6 @@
-// SPDX-License-Identifier: MIT
 // One spectrum on Linux, put back together from the M33's messages. Every part of the program that
-// uses a spectrum (receiving it now, checking and saving it next, the model in phase 7) works on
-// this struct.
+// uses a spectrum (receiving it, the peak check, saving it as CSV, the detection in phase 7) works
+// on this struct.
 #ifndef SPECTRUM_H
 #define SPECTRUM_H
 
