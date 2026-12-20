@@ -20,7 +20,7 @@
 
 // Prints why talking to the M33 failed, from errno. EPIPE means the channel is gone because the M33
 // stopped: reading and writing both fail with it then (rpmsg_char.c, lines 210-211 and 272-273).
-static void print_device_error(const char *action)
+static void print_m33_link_error(const char *action)
 {
     if (errno == EPIPE) {
         fprintf(stderr, "the M33 stopped (%s is gone)\n", RPMSG_DEVICE);
@@ -47,14 +47,14 @@ static int save_one_spectrum(int fd, const char *save_path)
     struct spectrum spectrum;
 
     if (request_spectrum(fd) != 0) {
-        print_device_error("write next");
+        print_m33_link_error("write next");
         return 1;
     }
     if (receive_spectrum(fd, &spectrum) != 0) {
         if (errno == ETIMEDOUT) {
             fprintf(stderr, "no spectrum within %d ms\n", SPECTRUM_TIMEOUT_MS);
         } else {
-            print_device_error("read " RPMSG_DEVICE);
+            print_m33_link_error("read " RPMSG_DEVICE);
         }
         return 1;
     }
@@ -79,14 +79,14 @@ static int print_spectra_until_stopped(int fd)
 
     spectrum_timing_reset(&timing);
     if (request_spectrum(fd) != 0) {
-        print_device_error("write next");
+        print_m33_link_error("write next");
         return 1;
     }
 
     while (1) {
         if (receive_spectrum(fd, &spectrum) != 0) {
             if (errno != ETIMEDOUT) {
-                print_device_error("read " RPMSG_DEVICE);
+                print_m33_link_error("read " RPMSG_DEVICE);
                 return 1;
             }
             // Nothing for a while: ask again. Harmless if the M33 still holds the request (several
@@ -94,7 +94,7 @@ static int print_spectra_until_stopped(int fd)
             // a spectrum that never arrived whole.
             fprintf(stderr, "no message for %d ms, asking again\n", SPECTRUM_TIMEOUT_MS);
             if (request_spectrum(fd) != 0) {
-                print_device_error("write next");
+                print_m33_link_error("write next");
                 return 1;
             }
             continue;
@@ -105,7 +105,7 @@ static int print_spectra_until_stopped(int fd)
         // request before its next FFT ends (about 630 ms from now), and the work must not use up
         // that time. If the work is ever slower, the next spectrum waits in the kernel's queue.
         if (request_spectrum(fd) != 0) {
-            print_device_error("write next");
+            print_m33_link_error("write next");
             return 1;
         }
         spectrum_timing_mark_requested(&timing);
