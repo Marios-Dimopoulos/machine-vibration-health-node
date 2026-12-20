@@ -742,7 +742,18 @@ Observed on the physical board and in ST documentation:
 12. Drifting low peak with the fan on (2026-12-17, cured mount): a peak on X and Y walks down one
     bin at a time over about 20 s, 44.3 → 42.7 → 41.1 → 39.5 → 37.9 Hz (9-14 mg), and one near
     398 Hz walks down with it (398.1 → 396.5 → 395.0 → 393.4 Hz). Neither is a multiple of the
-    88.5 Hz rotation. Cause not known.
+    88.5 Hz rotation. Cause not known. The two stay about 4 x the rotation apart (398.1 - 44.3 =
+    353.8 Hz, 4 x 88.5 = 354 Hz).
+    Second case (2026-12-20, 85.4 Hz rotation, fan left untouched for about 14 hours, Y 70-73 mg and
+    X about 11 mg at the rotation): on X a peak walks down from 161.4 to 150.3 Hz over about 30 s
+    while another walks up from 865.5 to 879.6 Hz, and their sum stays on Z's 12 x rotation peak
+    (159.8 + 867.1 = 1026.9, 156.6 + 871.8 = 1028.4, 150.3 + 879.6 = 1029.9 Hz, each equal to Z's
+    peak in the same spectrum). X's third peak is the upper one minus the rotation (867.1 - 85.4 =
+    781.7, 879.6 - 85.4 = 794.2 Hz). A light touch on the fan ends it, and X shows the rotation
+    again. Sums and differences of frequencies point to something non-linear, such as a part
+    rattling against a contact point (not verified). It has appeared after the setup was left
+    untouched for many hours; my guess (not verified) is that the stiff jumper wires keep pushing
+    on the sensor and the fan slowly settles into a position where this happens.
 13. Spectrum reader without a timeout: if a spectrum never completes (a send fails on the M33
     after 15 s without a free slot, or a message is lost on Linux), the reader waits for the
     missing part forever, and the M33 never sends again, since Linux asks for the next spectrum
