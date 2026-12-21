@@ -847,5 +847,7 @@ ADRs in [decisions/](decisions/), using `decisions/adr-template.md`:
   sharing the message header with the M33.
 - [ADR-0019](decisions/0019-reader-exits-when-m33-stops.md): the spectrum reader exits when the
   M33 stops, and systemd starts it again when `/dev/rpmsg0` appears.
+- [ADR-0020](decisions/0020-m33-task-watchdog-on-iwdg3.md): watch the M33's threads with Zephyr's
+  task watchdog on IWDG3, so Linux restarts a hung M33.
 
 Decisions expected: boot chain and signing (phase 4), fuses and secure boot lock (end of week 7).
